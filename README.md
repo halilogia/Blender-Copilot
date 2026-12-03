@@ -365,6 +365,21 @@ Loglar prompt ve provider hata ayrıntıları içerebileceği için Git’e ekle
 
 ---
 
+## Documentation
+
+- [ARCHITECTURE.md](ARCHITECTURE.md) — system design, thread model, data flow
+- [KNOWLEDGE.md](KNOWLEDGE.md) — architecture invariants, gotchas, conventions
+- [TASKS.md](TASKS.md) — live checklist, backlog, release gate
+- [AGENTS.md](AGENTS.md) — agent governance, coding rules, verification commands
+- [ROADMAP.md](ROADMAP.md) — remaining work and direction
+- [CHANGELOG.md](CHANGELOG.md) — released behaviour, Keep a Changelog format
+- [SKILLS.md](SKILLS.md) — built-in agent skills and completion criteria
+- [CONTRIBUTING.md](CONTRIBUTING.md) — setup, tests, pull request rules
+- [DESIGN.md](DESIGN.md) — görsel tasarım sistemi ve bileşen spesifikasyonu
+- [docs/MCP.md](docs/MCP.md) · [docs/MODELS.md](docs/MODELS.md) · [docs/KNOWLEDGE.md](docs/KNOWLEDGE.md)
+
+---
+
 ## License
 
 This project is licensed under the **GNU General Public License v3.0** (GPL-3.0). See the [LICENSE](LICENSE) file for the full license text.
