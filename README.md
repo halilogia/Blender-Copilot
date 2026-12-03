@@ -6,9 +6,10 @@
 
 [Contributing](CONTRIBUTING.md)
 
-[![Blender Version](https://img.shields.io/badge/Blender-5.2%20LTS-orange.svg)](https://www.blender.org/)
+[![Version](https://img.shields.io/badge/Version-1.18.1-blue.svg)](blender_manifest.toml)
+[![Blender Version](https://img.shields.io/badge/Blender-5.2%20LTS%20(min%204.2)-orange.svg)](https://www.blender.org/)
 [![Python](https://img.shields.io/badge/Python-3.11%20%7C%20Zero%20Dependencies-blue.svg)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/Tests-843%20Unit%20%7C%2038%20Integration%20Suites-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-843%20Unit%20%7C%2038%20Integration%20Suites-brightgreen.svg)](#running-tests)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 
 **Blender - Copilot** is a native, extensible AI agent built specifically for Blender 5.2 LTS. It connects modern Large Language Models (LLMs) directly to Blender's internal data model using deterministic grounding tools, safe scene mutations with atomic undo, strict policy-driven human approval gates, and a lightweight native GPU Viewport overlay.
@@ -167,6 +168,15 @@ Details, security model and tool list: [docs/MCP.md](docs/MCP.md).
 
 ---
 
+## Tech Stack
+
+- **Core & Runtime:** Python 3.11+ (100% standard library — `urllib.request`, `http.client`, `json`, `threading`, `queue`, `dataclasses`; zero external pip dependencies)
+- **Blender APIs:** `bpy`, `bmesh`, `bpy.app.timers` (main-thread event pump), `gpu` / `blf` / `SpaceView3D.draw_handler_add` (native Viewport HUD)
+- **LLM & Agent Protocols:** OpenAI-compatible Chat Completions SSE, Native Anthropic Messages SSE, Antigravity CLI (`agy`), local token-authenticated MCP HTTP bridge (`127.0.0.1`)
+- **Testing:** Python `unittest` (843 pure-Python unit tests) & headless Blender integration suites (38 suites)
+
+---
+
 ## Project Structure
 
 ```text
@@ -320,7 +330,7 @@ işlemleri güvenli biçimde yürütmek için yapılandırılmış araçlar kull
    ```
 
 2. Blender’da **Edit > Preferences > Add-ons** menüsünü açın.
-3. **Blender AI Sidebar** eklentisini etkinleştirin.
+3. **Blender - Copilot** eklentisini etkinleştirin.
 4. Eklenti ayarlarından OpenAI uyumlu endpoint, model ve gerekiyorsa API key girin.
 5. GPU HUD için 3D Viewport üzerinde `Alt + Space`, N-Panel için `N` tuşuna basın.
 
