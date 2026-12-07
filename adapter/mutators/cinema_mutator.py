@@ -4,6 +4,7 @@ Allow-listed and bounded like the modeling tools: no arbitrary Python, output fi
 folder, resolution and frame counts capped. Camera paths come from ``core.camera_paths`` (plain math).
 """
 
+import logging
 import math
 import re
 from pathlib import Path
@@ -12,11 +13,12 @@ from typing import Any, Dict, List, Optional, Sequence
 import bpy
 from mathutils import Quaternion, Vector
 
-from adapter.mutators.modeling_mutator import ModelingError, as_list
+logger = logging.getLogger(__name__)
+
+from adapter.mutators._common import HELPER_PREFIX, ModelingError, _scene_meshes, as_list
 from adapter.mutators.undo_manager import push_undo_step
 from core.camera_paths import FOLLOW_PRESETS, PRESETS, camera_rolls, camera_samples, fit_distance, frame_count
 
-HELPER_PREFIX = "AI_"
 CAMERA_NAME = "ShotCamera"
 TARGET_NAME = "ShotTarget"
 RENDER_ENGINES = {"eevee": "BLENDER_EEVEE", "cycles": "CYCLES"}
@@ -77,21 +79,6 @@ def _size(width: Any, height: Any) -> tuple:
     return w, h
 
 
-def _scene_meshes(names: Optional[Sequence[str]] = None) -> List["bpy.types.Object"]:
-    """Named objects, or every mesh that is not one of the helper objects (ground, lights, camera rig)."""
-    if names:
-        objs = []
-        for n in names:
-            obj = bpy.data.objects.get(str(n).strip())
-            if obj is None:
-                raise ModelingError(f"Object '{n}' not found in the scene.")
-            if obj not in objs:
-                objs.append(obj)
-            objs.extend(c for c in obj.children_recursive if c not in objs)   # a rig or parent stands for its parts
-        return objs
-    return [o for o in bpy.context.scene.objects if o.type == "MESH" and not o.name.startswith(HELPER_PREFIX)]
-
-
 def _bounds(objs: Sequence["bpy.types.Object"]):
     pts = [o.matrix_world @ Vector(c) for o in objs if o.type == "MESH" for c in o.bound_box]
     if not pts:
@@ -139,8 +126,8 @@ def _material(name: str, color: Sequence[float], roughness: float) -> "bpy.types
             mat.node_tree.links.new(bsdf.outputs[0], out.inputs[0])
         bsdf.inputs["Base Color"].default_value = (color[0], color[1], color[2], 1.0)
         bsdf.inputs["Roughness"].default_value = roughness
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Failed to configure ground material '%s': %s", name, exc)
     return mat
 
 
@@ -160,8 +147,8 @@ class CinemaMutator:
         world = bpy.data.worlds.get("AI_World") or bpy.data.worlds.new("AI_World")
         try:
             world.use_nodes = True
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Could not enable world.use_nodes: %s", exc)
         nt = world.node_tree
         for node in list(nt.nodes):
             nt.nodes.remove(node)
@@ -268,8 +255,8 @@ class CinemaMutator:
             except TypeError:
                 scn.view_settings.view_transform = "Standard"
             scn.view_settings.look = "None"
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Could not set view transform/look: %s", exc)
         scn.view_settings.exposure = env["exposure"]
         push_undo_step(f"AI: Environment {key}")
         return {"preset": key, "about": env["about"], "sky": sky_mode, "lights": lights, "ground": ground_name, "world": world.name,
@@ -394,8 +381,8 @@ class CinemaMutator:
         else:
             try:
                 scn.eevee.taa_render_samples = max(1, min(64, int(samples)))
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Could not set eevee taa_render_samples: %s", exc)
         return scn, saved
 
     @classmethod
@@ -482,8 +469,8 @@ class CinemaMutator:
                 r.ffmpeg.codec = "H264"
                 try:
                     r.ffmpeg.constant_rate_factor = "MEDIUM"
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Could not set ffmpeg constant_rate_factor: %s", exc)
                 r.filepath = str(target)
                 bpy.ops.render.render(animation=True)
                 if not target.exists():

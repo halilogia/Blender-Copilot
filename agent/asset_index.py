@@ -11,17 +11,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from core.path_safety import is_safe_path
+
 ALLOWED_EXTS = {".blend", ".glb", ".obj", ".fbx"}
-
-
-def is_safe_path(root: str | Path, candidate: str | Path) -> bool:
-    """True if candidate resolves inside root (traversal guard)."""
-    try:
-        r = Path(root).resolve()
-        c = (r / str(candidate)).resolve() if not Path(str(candidate)).is_absolute() else Path(str(candidate)).resolve()
-        return r == c or r in c.parents
-    except Exception:
-        return False
 
 
 def scan_library(root: str | Path) -> List[Dict[str, str]]:

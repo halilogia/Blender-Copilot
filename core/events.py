@@ -3,12 +3,16 @@
 Zero Blender dependencies. Pure Python.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 import time
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from core.types import ToolResult
-from agent.models import ProviderResponse, ToolCall
+
+if TYPE_CHECKING:
+    from agent.models import ProviderResponse, ToolCall
 
 
 class EventType:

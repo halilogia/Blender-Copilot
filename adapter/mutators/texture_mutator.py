@@ -4,42 +4,17 @@ A game engine cannot read Blender's shader nodes: a glTF export keeps only the b
 paints the look of the material into an image over the UV map, so the exported model carries a real texture.
 """
 
-from contextlib import contextmanager
 from typing import Any, Dict, List
 
 import bmesh
 import bpy
 
-from adapter.mutators.cinema_mutator import _scene_meshes
-from adapter.mutators.modeling_mutator import ModelingError, as_list
+from adapter.mutators._common import ModelingError, _isolated_selection, _scene_meshes, as_list
 from adapter.mutators.undo_manager import push_undo_step
 
 METHODS = ("smart", "cube")
 MIN_RESOLUTION, MAX_RESOLUTION = 64, 4096
 IMAGE_TYPES = {"TEX_IMAGE", "TEX_ENVIRONMENT"}
-
-
-@contextmanager
-def _isolated_selection(obj: "bpy.types.Object"):
-    """Make ``obj`` the only selected, active object in object mode; restore afterwards."""
-    view_layer = bpy.context.view_layer
-    previous_active = view_layer.objects.active
-    previous = [(o, o.select_get()) for o in bpy.context.scene.objects]
-    if bpy.context.object is not None and bpy.context.object.mode != "OBJECT":
-        bpy.ops.object.mode_set(mode="OBJECT")
-    for o, _ in previous:
-        o.select_set(False)
-    obj.select_set(True)
-    view_layer.objects.active = obj
-    try:
-        yield
-    finally:
-        for o, was in previous:
-            try:
-                o.select_set(was)
-            except Exception:
-                pass
-        view_layer.objects.active = previous_active
 
 
 CARRIED_INPUTS = {"coat": "Coat Weight", "coat_roughness": "Coat Roughness", "thin_film": "Thin Film Thickness"}

@@ -7,16 +7,12 @@ Main-thread only. Zero secrets, zero API keys, zero image bytes stored.
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from typing import Any, Callable, Optional
 
-from agent.memory import (
-    SESSION_MEMORY_PROPERTY_NAME,
-    RollingMemory,
-    deserialize_session_memory,
-    serialize_session_memory,
-)
+from core.types import SESSION_MEMORY_PROPERTY_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -28,12 +24,24 @@ except ImportError:
     persistent = lambda f: f  # No-op decorator when running outside Blender
 
 _runtime_getter: Optional[Callable[[], Optional[Any]]] = None
+_memory_serializer: Optional[Callable[[Any], str]] = None
+_memory_deserializer: Optional[Callable[[Any], Optional[Any]]] = None
 
 
 def set_runtime_getter(getter: Optional[Callable[[], Optional[Any]]]) -> None:
     """Configure the runtime resolver callback."""
     global _runtime_getter
     _runtime_getter = getter
+
+
+def set_memory_codec(
+    serializer: Optional[Callable[[Any], str]],
+    deserializer: Optional[Callable[[Any], Optional[Any]]],
+) -> None:
+    """Configure the session memory serializer and deserializer callbacks."""
+    global _memory_serializer, _memory_deserializer
+    _memory_serializer = serializer
+    _memory_deserializer = deserializer
 
 
 def assert_main_thread() -> None:
@@ -100,7 +108,13 @@ def save_session_memory_to_scene(
                     scene[SESSION_MEMORY_PROPERTY_NAME] = ""
             return False
 
-        serialized_payload = serialize_session_memory(memory)
+        if _memory_serializer is not None:
+            serialized_payload = _memory_serializer(memory)
+        elif hasattr(memory, "to_dict"):
+            serialized_payload = json.dumps(memory.to_dict(), ensure_ascii=False)
+        else:
+            logger.warning("No memory serializer registered and memory lacks to_dict().")
+            return False
         scene[SESSION_MEMORY_PROPERTY_NAME] = serialized_payload
         return True
     except Exception as exc:
@@ -135,7 +149,28 @@ def load_session_memory_from_scene(
         if not raw_payload:
             return False
 
-        memory = deserialize_session_memory(raw_payload)
+        if _memory_deserializer is not None:
+            memory = _memory_deserializer(raw_payload)
+        else:
+            if isinstance(raw_payload, str):
+                try:
+                    data = json.loads(raw_payload)
+                except Exception:
+                    data = None
+            elif isinstance(raw_payload, dict):
+                data = raw_payload
+            else:
+                data = None
+
+            if not isinstance(data, dict):
+                memory = None
+            else:
+                runtime_memory = getattr(rt, "memory", None)
+                if runtime_memory is not None and hasattr(runtime_memory, "from_dict"):
+                    memory = runtime_memory.from_dict(data)
+                else:
+                    memory = data
+
         if memory is None:
             logger.warning("Corrupted or incompatible session memory found in scene; skipped.")
             return False

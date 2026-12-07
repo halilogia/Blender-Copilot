@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, Optional
 
+SESSION_MEMORY_PROPERTY_NAME: str = "ai_sidebar_session_memory"
+
 
 class RiskLevel(str, Enum):
     """Execution risk categories for tools."""

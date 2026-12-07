@@ -382,5 +382,53 @@ class TestAdapterSnapshotContracts(unittest.TestCase):
         self.assertEqual(len(res.mismatches), 0)
 
 
+class TestGenericSceneMutationVerification(unittest.TestCase):
+    """Test fallback scene_mutation verification for general mutation tools."""
+
+    def setUp(self):
+        self.verifier = ChangeVerifier(epsilon=1e-3)
+
+    def test_generic_mutation_tools_produce_changeset_and_pass_minimal_snapshot(self):
+        from agent.verifier import build_change_set_from_result
+
+        cs = build_change_set_from_result(
+            "render_image",
+            {"output_path": "out.png"},
+            {"path": "out.png", "ok": True},
+        )
+        self.assertIsNotNone(cs)
+        self.assertEqual(cs.operation, "scene_mutation")
+        self.assertEqual(cs.target_name, "out.png")
+        res = self.verifier.verify(cs)
+        self.assertTrue(res.passed)
+
+    def test_generic_mutation_fails_on_explicit_error_or_location_mismatch(self):
+        from agent.verifier import build_change_set_from_result
+
+        cs_err = build_change_set_from_result(
+            "export_gltf",
+            {"filepath": "model.glb"},
+            {"ok": False},
+        )
+        self.assertIsNotNone(cs_err)
+        self.assertFalse(self.verifier.verify(cs_err).passed)
+
+        cs_loc = build_change_set_from_result(
+            "create_prop",
+            {"name": "Chair", "location": [1.0, 2.0, 3.0]},
+            {"object_name": "Chair", "exists": True, "location": [0.0, 0.0, 0.0]},
+        )
+        self.assertIsNotNone(cs_loc)
+        res_loc = self.verifier.verify(cs_loc)
+        self.assertFalse(res_loc.passed)
+        self.assertEqual(res_loc.mismatches[0]["property"], "location")
+
+    def test_read_only_qa_tools_still_return_none(self):
+        from agent.verifier import build_change_set_from_result
+
+        self.assertIsNone(build_change_set_from_result("check_model", {}, {"ok": True}))
+        self.assertIsNone(build_change_set_from_result("check_shot", {}, {"ok": True}))
+
+
 if __name__ == "__main__":
     unittest.main()

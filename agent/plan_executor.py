@@ -25,7 +25,7 @@ from agent.plan_models import (
 from agent.plan_validator import PlanValidator
 from agent.policy import ApprovalDecision, ApprovalPolicy
 from agent.dispatcher import ToolDispatcher
-from agent.runtime import should_verify_visually
+from agent.visual_verifier import should_verify_visually
 from tools.base import BaseTool
 from tools.registry import ToolRegistry
 

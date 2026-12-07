@@ -371,7 +371,9 @@ class AISIDEBAR_OT_check_updates(Operator):
         if not allowed:
             self._say("WARNING", reason)
             return {"CANCELLED"}
-        status = check_for_updates(current)
+        from agent.http_client import HttpClient
+        client = HttpClient(base_url="https://api.github.com", timeout=10.0)
+        status = check_for_updates(current, http_client=client)
         if status.error:
             self._say("WARNING", f"Update check failed: {status.error}")
             return {"CANCELLED"}

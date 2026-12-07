@@ -87,8 +87,8 @@ class EveryControlHasAHandler(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.renderer = _src("renderer.py")
-        cls.modal = _src("modal.py")
+        cls.renderer = _src("renderer.py") + "\n" + _src("panels.py")
+        cls.modal = _src("modal.py") + "\n" + _src("input_router.py")
 
     def drawn_keys(self):
         static = set(re.findall(r'draw_button\(\s*"([^"]+)"', self.renderer))

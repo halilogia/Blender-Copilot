@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Blender - Copilot",
     "author": "Halil Emre",
-    "version": (1, 11, 0),
+    "version": (1, 18, 1),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar > Blender - Copilot / View3D > Alt+Space",
     "description": "Autonomous AI Agent & Grounding Copilot for Blender",
@@ -99,11 +99,13 @@ from .agent.provider import BaseProvider
 from .agent.mock_provider import MockProvider
 from .agent.openai_provider import OpenAICompatibleProvider
 from .agent.dispatcher import ToolDispatcher
+from .agent.memory import deserialize_session_memory, serialize_session_memory
 from .agent.runtime import AgentRuntime
 from .ui.preferences import get_effective_config
 from .adapter.session_persistence import (
     register_session_handlers,
     unregister_session_handlers,
+    set_memory_codec,
     set_runtime_getter,
     load_session_memory_from_scene,
 )
@@ -294,6 +296,7 @@ def register(provider: Optional[BaseProvider] = None):
 
     # 6. Session Persistence (.blend save_pre and load_post handlers)
     set_runtime_getter(get_runtime)
+    set_memory_codec(serialize_session_memory, deserialize_session_memory)
     register_session_handlers()
     try:
         load_session_memory_from_scene(runtime=_runtime)
@@ -307,6 +310,7 @@ def unregister():
 
     # 0. Unregister session persistence handlers
     unregister_session_handlers()
+    set_memory_codec(None, None)
     set_runtime_getter(None)
 
     # 0b. Stop the MCP bridge

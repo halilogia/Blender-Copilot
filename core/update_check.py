@@ -54,12 +54,19 @@ def check_for_updates(
     try:
         if fetcher is not None:
             data = fetcher(f"https://api.github.com{RELEASES_PATH.format(repo=repo)}")
+        elif http_client is None:
+            return UpdateStatus(
+                current=current_version,
+                latest=None,
+                update_available=False,
+                error="No HTTP client or fetcher configured.",
+            )
         else:
-            from agent.http_client import HttpClient
-            client = http_client or HttpClient(base_url="https://api.github.com", timeout=timeout)
-            data = client.get_json(RELEASES_PATH.format(repo=repo),
-                                   headers={"User-Agent": "blender-copilot-update-check"},
-                                   timeout=timeout)
+            data = http_client.get_json(
+                RELEASES_PATH.format(repo=repo),
+                headers={"User-Agent": "blender-copilot-update-check"},
+                timeout=timeout,
+            )
         if not isinstance(data, dict):
             raise ValueError("Unexpected release payload.")
         tag = str(data.get("tag_name", "") or data.get("name", ""))

@@ -1,388 +1,43 @@
 """High-performance 2D GPU drawing functions for Blender AI Viewport Overlay."""
 
-import math
-from typing import List, Tuple
 import bpy
-import blf
-import gpu
-from gpu_extras.batch import batch_for_shader
 
-from .menu import mcp_summary, menu_items
-from .settings import LABELS, display_value, online_status, provider_note, visible_fields
+from .panels import draw_history_panel, draw_menu_panel, draw_settings_panel
+from .primitives import (
+    build_rounded_rect_tris,
+    draw_button,
+    draw_panel_frame,
+    draw_rounded_rect,
+    draw_rounded_shadow,
+    draw_text,
+    fit_text,
+    get_uniform_shader,
+    text_width,
+    wrap_text,
+)
 from .state import overlay_state
 from .theme import (
     ACCENT, ACCENT_HOVER, ACCENT_INK, BORDER, CTRL, CTRL_HOVER, DANGER, DANGER_FILL, OK,
-    OK_FILL, RADIUS_CTRL, SURFACE, SURFACE_2, TEXT, TEXT_DIM, TEXT_FAINT, WARN,
+    OK_FILL, SURFACE, SURFACE_2, TEXT, TEXT_DIM, TEXT_FAINT, WARN,
 )
 from ..text_formatting import format_tool_status_icon
 
-# Cache compiled built-in shader
-_uniform_shader = None
-
-
-def get_uniform_shader():
-    """Retrieve cached UNIFORM_COLOR shader."""
-    global _uniform_shader
-    if _uniform_shader is None:
-        _uniform_shader = gpu.shader.from_builtin("UNIFORM_COLOR")
-    return _uniform_shader
-
-
-def build_rounded_rect_tris(
-    x: float, y: float, w: float, h: float, radius: float, segments: int = 8
-) -> List[Tuple[float, float]]:
-    """Tessellate an anti-aliased rounded rectangle into triangles."""
-    r = max(0.0, min(radius, w / 2.0, h / 2.0))
-    if r <= 0.0:
-        # Simple rectangle (2 triangles)
-        return [
-            (x, y), (x + w, y), (x + w, y + h),
-            (x, y), (x + w, y + h), (x, y + h),
-        ]
-
-    tris: List[Tuple[float, float]] = []
-
-    # Center box
-    cx1, cx2 = x + r, x + w - r
-    cy1, cy2 = y + r, y + h - r
-
-    # Center core
-    tris.extend([
-        (cx1, cy1), (cx2, cy1), (cx2, cy2),
-        (cx1, cy1), (cx2, cy2), (cx1, cy2),
-    ])
-
-    # Left & Right edges
-    tris.extend([
-        (x, cy1), (cx1, cy1), (cx1, cy2),
-        (x, cy1), (cx1, cy2), (x, cy2),
-        (cx2, cy1), (x + w, cy1), (x + w, cy2),
-        (cx2, cy1), (x + w, cy2), (cx2, cy2),
-    ])
-
-    # Bottom & Top edges
-    tris.extend([
-        (cx1, y), (cx2, y), (cx2, cy1),
-        (cx1, y), (cx2, cy1), (cx1, cy1),
-        (cx1, cy2), (cx2, cy2), (cx2, y + h),
-        (cx1, cy2), (cx2, y + h), (cx1, y + h),
-    ])
-
-    # 4 Corner Arcs
-    corners = [
-        (cx2, cy2, 0.0, 0.5 * math.pi),            # Top-Right
-        (cx1, cy2, 0.5 * math.pi, math.pi),        # Top-Left
-        (cx1, cy1, math.pi, 1.5 * math.pi),        # Bottom-Left
-        (cx2, cy1, 1.5 * math.pi, 2.0 * math.pi),  # Bottom-Right
-    ]
-
-    for center_x, center_y, start_angle, end_angle in corners:
-        angle_step = (end_angle - start_angle) / segments
-        for i in range(segments):
-            a1 = start_angle + i * angle_step
-            a2 = start_angle + (i + 1) * angle_step
-            p1 = (center_x + r * math.cos(a1), center_y + r * math.sin(a1))
-            p2 = (center_x + r * math.cos(a2), center_y + r * math.sin(a2))
-            tris.extend([(center_x, center_y), p1, p2])
-
-    return tris
-
-
-def draw_rounded_rect(
-    x: float, y: float, w: float, h: float, radius: float, color: Tuple[float, float, float, float]
-) -> None:
-    """Draw a filled rounded rectangle with given color."""
-    if w <= 0 or h <= 0:
-        return
-    shader = get_uniform_shader()
-    tris = build_rounded_rect_tris(x, y, w, h, radius)
-    batch = batch_for_shader(shader, "TRIS", {"pos": tris})
-    shader.bind()
-    shader.uniform_float("color", color)
-    batch.draw(shader)
-
-
-def draw_rounded_shadow(
-    x: float, y: float, w: float, h: float, radius: float, shadow_size: float = 12.0
-) -> None:
-    """Draw smooth multi-pass drop shadow behind a rounded rectangle."""
-    passes = 4
-    for i in range(passes):
-        spread = shadow_size * ((i + 1) / passes)
-        alpha = 0.04 * (1.0 - (i / passes))
-        draw_rounded_rect(
-            x - spread,
-            y - spread - (shadow_size * 0.4),
-            w + 2 * spread,
-            h + 2 * spread,
-            radius + spread,
-            (0.02, 0.02, 0.03, alpha),
-        )
-
-
-def draw_text(
-    text: str,
-    x: float,
-    y: float,
-    size: int = 14,
-    color: Tuple[float, float, float, float] = TEXT,
-    font_id: int = 0,
-) -> Tuple[float, float]:
-    """Draw 2D text using Blender's blf module; returns (width, height)."""
-    blf.size(font_id, size)
-    blf.color(font_id, *color)
-    blf.position(font_id, x, y, 0.0)
-    blf.draw(font_id, text)
-    return blf.dimensions(font_id, text)
-
-
-def wrap_text(text: str, max_width: float, size: int, font_id: int = 0) -> List[str]:
-    """Wrap text to pixel width while preserving explicit newlines."""
-    blf.size(font_id, size)
-    if max_width <= 0:
-        return [text or ""]
-
-    def split_long_word(word: str) -> Tuple[List[str], str]:
-        """Split an unbroken token so it cannot escape the input rectangle."""
-        fragments: List[str] = []
-        current = ""
-        for char in word:
-            candidate = current + char
-            if current and blf.dimensions(font_id, candidate)[0] > max_width:
-                fragments.append(current)
-                current = char
-            else:
-                current = candidate
-        return fragments, current
-
-    lines: List[str] = []
-    for paragraph in (text or "").split("\n") or [""]:
-        words = paragraph.split(" ")
-        current = ""
-        for word in words:
-            candidate = word if not current else f"{current} {word}"
-            if current and blf.dimensions(font_id, candidate)[0] <= max_width:
-                current = candidate
-            elif current:
-                lines.append(current)
-                fragments, current = split_long_word(word)
-                lines.extend(fragments)
-            else:
-                fragments, current = split_long_word(word)
-                lines.extend(fragments)
-        lines.append(current)
-    return lines or [""]
-
-
-def text_width(text: str, size: int, font_id: int = 0) -> float:
-    """Pixel width of text at the given size."""
-    blf.size(font_id, size)
-    return blf.dimensions(font_id, text)[0]
-
-
-def fit_text(text: str, max_width: float, size: int) -> str:
-    """Shorten text with an ellipsis so it fits max_width pixels."""
-    text = (text or "").replace("\n", " ")
-    if text_width(text, size) <= max_width:
-        return text
-    while text and text_width(text + "…", size) > max_width:
-        text = text[:-1]
-    return text.rstrip() + "…"
-
-
-def draw_button(
-    key: str,
-    x: float,
-    y: float,
-    w: float,
-    h: float,
-    label: str,
-    size: int = 10,
-    accent: Tuple[float, float, float, float] = None,
-) -> None:
-    """Draw a small clickable pill and register its rect under `key` for hit testing."""
-    overlay_state.buttons[key] = (x, y, w, h)
-    hover = overlay_state.hover_element == key
-    base = CTRL if not hover else CTRL_HOVER
-    draw_rounded_rect(x, y, w, h, 7.0, base)
-    color = accent or TEXT
-    label = fit_text(label, w - 14.0, size)
-    lw = text_width(label, size)
-    draw_text(label, x + (w - lw) / 2.0, y + (h - size) / 2.0 + 1.0, size=size, color=color)
-
-
-def draw_panel_frame(x: float, y: float, w: float, h: float) -> None:
-    """Shared drawer chrome; also registered as a click sink so clicks do not reach the scene."""
-    draw_rounded_shadow(x, y, w, h, 16.0, shadow_size=12.0)
-    draw_rounded_rect(x - 1, y - 1, w + 2, h + 2, 17.0, BORDER)
-    draw_rounded_rect(x, y, w, h, 16.0, SURFACE)
-    overlay_state.buttons["panel_bg"] = (x, y, w, h)
-
-
-def draw_menu_panel(x: float, y: float, w: float) -> float:
-    """Menu drawer: MCP bridge, task undo, history clear, diagnostics, settings. Returns its height."""
-    items = menu_items(overlay_state.mcp, overlay_state.task_open_steps)
-    rows = (len(items) + 1) // 2
-    btn_h, gap = 28.0, 8.0
-    h = 18.0 + 22.0 + 22.0 + rows * (btn_h + gap) + 24.0
-    draw_panel_frame(x, y, w, h)
-
-    top = y + h
-    draw_text("Menu", x + 18.0, top - 28.0, size=12, color=ACCENT)
-    if overlay_state.model_label:
-        label = fit_text(overlay_state.model_label, w * 0.55, 10)
-        draw_text(label, x + w - 18.0 - text_width(label, 10), top - 27.0, size=10, color=TEXT_FAINT)
-    running = overlay_state.mcp.get("running")
-    dot = OK if running else TEXT_FAINT
-    draw_text("●", x + 18.0, top - 50.0, size=10, color=dot)
-    draw_text(fit_text(mcp_summary(overlay_state.mcp), w - 56.0, 10), x + 34.0, top - 50.0, size=10,
-              color=TEXT_DIM)
-
-    col_w = (w - 36.0 - gap) / 2.0
-    row_top = top - 60.0
-    for idx, (key, label) in enumerate(items):
-        col, row = idx % 2, idx // 2
-        bx = x + 18.0 + col * (col_w + gap)
-        by = row_top - (row + 1) * (btn_h + gap) + gap
-        accent = WARN if key == "task:undo" else None
-        draw_button(key, bx, by, col_w, btn_h, label, size=11, accent=accent)
-
-    if overlay_state.log_path:
-        draw_text(fit_text("Log: " + overlay_state.log_path, w - 36.0, 9), x + 18.0, y + 10.0, size=9,
-                  color=TEXT_FAINT)
-    return h
-
-
-def draw_settings_panel(x: float, y: float, w: float) -> float:
-    """Settings drawer: provider, URL, model, masked API key, timeout, network status, test. Returns height."""
-    values = overlay_state.settings_values
-    provider = values.get("provider", "openai_compatible")
-    fields = visible_fields(provider)
-    row_h, row_gap, pad = 28.0, 6.0, 18.0
-    note = provider_note(provider, values.get("model", ""))
-    h = 44.0 + len(fields) * (row_h + row_gap) + 44.0 + (16.0 if note else 0.0) + 40.0 + (36.0 if provider == "agy_cli" else 0.0)
-    draw_panel_frame(x, y, w, h)
-
-    top = y + h
-    draw_text("Settings", x + pad, top - 28.0, size=12, color=ACCENT)
-    hint = "Enter applies · Esc cancels" if overlay_state.settings_editor else "Click a field to edit"
-    draw_text(hint, x + w - pad - text_width(hint, 10), top - 27.0, size=10, color=TEXT_FAINT)
-
-    label_w = 74.0
-    box_x = x + pad + label_w
-    box_w = w - 2 * pad - label_w
-    cursor = top - 40.0
-    editor = overlay_state.settings_editor
-    for field in fields:
-        by = cursor - row_h
-        draw_text(LABELS[field], x + pad, by + 9.0, size=10, color=TEXT_DIM)
-        editing = editor is not None and editor.field == field
-        if field == "timeout":
-            step_w = 28.0
-            val_w = box_w - 2 * (step_w + 4.0)
-            draw_button("set:timeout:-", box_x, by, step_w, row_h, "−", size=13)
-            draw_rounded_rect(box_x + step_w + 4.0, by, val_w, row_h, RADIUS_CTRL, CTRL)
-            label = display_value(field, values, None)
-            draw_text(label, box_x + step_w + 4.0 + (val_w - text_width(label, 11)) / 2.0, by + 9.0, size=11, color=TEXT)
-            draw_button("set:timeout:+", box_x + box_w - step_w, by, step_w, row_h, "+", size=13)
-        else:
-            overlay_state.buttons["set:" + field] = (box_x, by, box_w, row_h)
-            hover = overlay_state.hover_element == "set:" + field
-            if editing:
-                draw_rounded_rect(box_x - 1, by - 1, box_w + 2, row_h + 2, RADIUS_CTRL + 1, ACCENT)
-                draw_rounded_rect(box_x, by, box_w, row_h, RADIUS_CTRL, SURFACE_2)
-            else:
-                draw_rounded_rect(box_x, by, box_w, row_h, RADIUS_CTRL, CTRL_HOVER if hover else CTRL)
-            text = display_value(field, values, editor)
-            muted = field == "api_key" and not editing and text == "not set"
-            shown = fit_text(text, box_w - 24.0, 11)
-            if editing and overlay_state.cursor_visible:
-                shown += "▏"
-            suffix = "  ›" if field == "provider" else ""
-            draw_text(shown + suffix, box_x + 10.0, by + 9.0, size=11, color=TEXT_FAINT if muted else TEXT)
-        cursor = by - row_gap
-
-    level, status = online_status(provider, values.get("base_url", ""), overlay_state.online_access)
-    dot = {"ok": OK, "warn": WARN, "info": TEXT_FAINT}[level]
-    draw_text("●", x + pad, cursor - 14.0, size=10, color=dot)
-    draw_text(fit_text(status, w - 2 * pad - 16.0, 10), x + pad + 16.0, cursor - 14.0, size=10,
-              color=WARN if level == "warn" else TEXT_DIM)
-    test = overlay_state.settings_test
-    if test["state"] != "idle":
-        col = {"running": TEXT_DIM, "ok": OK, "fail": DANGER}[test["state"]]
-        msg = "Testing…" if test["state"] == "running" else test["msg"]
-        draw_text(fit_text(msg, w - 2 * pad - 16.0, 10), x + pad + 16.0, cursor - 30.0, size=10, color=col)
-    if note:
-        draw_text(note, x + pad, cursor - 46.0, size=10, color=TEXT_FAINT)
-
-    if provider == "agy_cli":
-        half = (w - 2 * pad - 8.0) / 2.0
-        draw_button("set:agy_login", x + pad, y + 42.0, half, 26.0, "Sign in with Google", size=10)
-        draw_button("set:agy_verify", x + pad + half + 8.0, y + 42.0, half, 26.0, "Verify sign-in", size=10)
-    btn_w = (w - 2 * pad - 3 * 8.0) / 4.0
-    for idx, (key, label) in enumerate((("set:test", "Test connection"), ("set:save", "Save"),
-                                        ("set:reload", "Reload"), ("set:prefs", "Blender prefs"))):
-        draw_button(key, x + pad + idx * (btn_w + 8.0), y + 10.0, btn_w, 26.0, label, size=10,
-                    accent=ACCENT if key == "set:test" else None)
-    return h
-
-
-def draw_history_panel(x: float, y: float, w: float) -> float:
-    """History drawer: last conversation turns, response copy and per-tool copy chips. Returns height."""
-    turns = overlay_state.history[-3:]
-    pad = 18.0
-    blocks = []
-    for turn in turns:
-        body = turn["error"] or turn["response"]
-        lines = wrap_text(body, w - 2 * pad, 10)[:2] if body else []
-        chips_h = 26.0 if turn["tools"] else 0.0
-        blocks.append((turn, lines, 8.0 + 18.0 + len(lines) * 14.0 + chips_h + 6.0))
-    content_h = sum(b[2] for b in blocks) if blocks else 26.0
-    h = 40.0 + content_h + 6.0
-    draw_panel_frame(x, y, w, h)
-
-    top = y + h
-    total = len(overlay_state.history)
-    draw_text("History" + (f" · {total}" if total else ""), x + pad, top - 28.0, size=12, color=ACCENT)
-    if not blocks:
-        draw_text("No conversation yet.", x + pad, top - 56.0, size=11, color=TEXT_FAINT)
-        return h
-
-    cursor = top - 40.0
-    for turn, lines, bh in blocks:
-        block_top = cursor
-        draw_text("You", x + pad, block_top - 22.0, size=10, color=TEXT_DIM)
-        copy_w = 52.0
-        has_copy = bool(turn["response"])
-        prompt_w = w - 2 * pad - 34.0 - (copy_w + 8.0 if has_copy else 0.0)
-        draw_text(fit_text(turn["prompt"], prompt_w, 11), x + pad + 34.0, block_top - 22.0, size=11,
-                  color=TEXT)
-        if has_copy:
-            draw_button("hist:copy:" + turn["turn_id"], x + w - pad - copy_w, block_top - 26.0, copy_w, 20.0, "Copy")
-        ly = block_top - 40.0
-        err = bool(turn["error"])
-        for line in lines:
-            draw_text(line, x + pad, ly, size=10,
-                      color=DANGER if err else TEXT_DIM)
-            ly -= 14.0
-        if turn["tools"]:
-            chip_x = x + pad
-            chip_y = block_top - bh + 6.0
-            shown = 0
-            for t_idx, tool in enumerate(turn["tools"]):
-                label = f"{format_tool_status_icon(tool['status'])} {tool['tool_name']}"
-                cw = min(text_width(label, 10) + 16.0, 170.0)
-                remaining = len(turn["tools"]) - t_idx
-                if chip_x + cw > x + w - pad - (44.0 if remaining > 1 else 0.0):
-                    break
-                draw_button(f"hist:tool:{turn['turn_id']}:{t_idx}", chip_x, chip_y, cw, 20.0, label)
-                chip_x += cw + 6.0
-                shown += 1
-            if shown < len(turn["tools"]):
-                draw_text(f"+{len(turn['tools']) - shown}", chip_x + 2.0, chip_y + 5.0, size=10,
-                          color=TEXT_DIM)
-        cursor -= bh
-    return h
+__all__ = [
+    "build_rounded_rect_tris",
+    "draw_button",
+    "draw_history_panel",
+    "draw_menu_panel",
+    "draw_overlay_hud",
+    "draw_panel_frame",
+    "draw_rounded_rect",
+    "draw_rounded_shadow",
+    "draw_settings_panel",
+    "draw_text",
+    "fit_text",
+    "get_uniform_shader",
+    "text_width",
+    "wrap_text",
+]
 
 
 def draw_overlay_hud(context) -> None:

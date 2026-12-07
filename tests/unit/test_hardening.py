@@ -210,5 +210,227 @@ class TestRuntimeConcurrencyHardening(unittest.TestCase):
         self.assertEqual(queued_item.status, "RUNNING")
 
 
+class TestArchitecturalHardening(unittest.TestCase):
+    """Permanent architectural regression tests for versions, layers, cycles, and tool registration."""
+
+    def setUp(self):
+        self.project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+    @staticmethod
+    def _is_type_checking_guard(node: ast.expr) -> bool:
+        if isinstance(node, ast.Name) and node.id == "TYPE_CHECKING":
+            return True
+        if isinstance(node, ast.Attribute) and node.attr == "TYPE_CHECKING":
+            return True
+        return False
+
+    def _iter_runtime_imports(self, tree: ast.Module):
+        def walk(stmt: ast.AST):
+            if isinstance(stmt, ast.If) and self._is_type_checking_guard(stmt.test):
+                for s in stmt.orelse:
+                    yield from walk(s)
+                return
+            if isinstance(stmt, ast.Import):
+                for alias in stmt.names:
+                    yield alias.name, 0, []
+            elif isinstance(stmt, ast.ImportFrom):
+                yield stmt.module or "", stmt.level, [a.name for a in stmt.names]
+            for child in ast.iter_child_nodes(stmt):
+                if isinstance(child, (ast.stmt, ast.ExceptHandler)):
+                    yield from walk(child)
+
+        for top_stmt in tree.body:
+            yield from walk(top_stmt)
+
+    def _collect_layer_modules(self, layers):
+        mods = {}
+        for layer in layers:
+            layer_dir = os.path.join(self.project_root, layer)
+            if not os.path.isdir(layer_dir):
+                continue
+            for root, _, files in os.walk(layer_dir):
+                for f in files:
+                    if not f.endswith(".py"):
+                        continue
+                    full_path = os.path.join(root, f)
+                    rel = os.path.relpath(full_path, self.project_root).replace("\\", "/")
+                    if rel.endswith("/__init__.py"):
+                        mod_name = rel[:-12].replace("/", ".")
+                    else:
+                        mod_name = rel[:-3].replace("/", ".")
+                    mods[mod_name] = full_path
+        return mods
+
+    @staticmethod
+    def _resolve_import(mod_name: str, is_pkg_init: bool, target: str, level: int) -> str:
+        if level == 0:
+            return target
+        pkg = mod_name if is_pkg_init else (mod_name.rsplit(".", 1)[0] if "." in mod_name else "")
+        parts = pkg.split(".") if pkg else []
+        up = level - 1
+        base_parts = parts[: len(parts) - up] if up <= len(parts) else []
+        return ".".join(base_parts + ([target] if target else []))
+
+    def test_manifest_and_bl_info_versions_match(self):
+        """bl_info['version'] in __init__.py must match version in blender_manifest.toml."""
+        init_path = os.path.join(self.project_root, "__init__.py")
+        with open(init_path, "r", encoding="utf-8") as fh:
+            tree = ast.parse(fh.read(), filename=init_path)
+
+        bl_version_tuple = None
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                for t in node.targets:
+                    if isinstance(t, ast.Name) and t.id == "bl_info":
+                        bl_dict = ast.literal_eval(node.value)
+                        bl_version_tuple = bl_dict.get("version")
+                        break
+
+        self.assertIsInstance(bl_version_tuple, tuple, "bl_info['version'] not found in __init__.py")
+        bl_version_str = ".".join(str(x) for x in bl_version_tuple)
+
+        manifest_path = os.path.join(self.project_root, "blender_manifest.toml")
+        with open(manifest_path, "rb") as fh:
+            manifest_bytes = fh.read()
+        try:
+            import tomllib
+            manifest_version = tomllib.loads(manifest_bytes.decode("utf-8")).get("version")
+        except ImportError:
+            import re
+            m = re.search(r'^version\s*=\s*"([^"]+)"', manifest_bytes.decode("utf-8"), re.MULTILINE)
+            manifest_version = m.group(1) if m else None
+
+        self.assertEqual(bl_version_str, manifest_version)
+
+    def test_layer_dependency_direction(self):
+        """Enforce acyclic downward layer dependency rules (ignoring TYPE_CHECKING)."""
+        forbidden = {
+            "core": {"agent", "adapter", "tools", "ui", "bridge"},
+            "adapter": {"agent", "ui", "bridge"},
+            "tools": {"ui", "bridge"},
+            "agent": {"ui", "bridge"},
+        }
+        allowlist = {"tools/serve_mcp_headless.py"}
+        mods = self._collect_layer_modules(("core", "adapter", "tools", "agent"))
+
+        violations = []
+        for mod_name, full_path in sorted(mods.items()):
+            rel = os.path.relpath(full_path, self.project_root).replace("\\", "/")
+            if rel in allowlist:
+                continue
+            layer = rel.split("/")[0]
+            with open(full_path, "r", encoding="utf-8") as fh:
+                tree = ast.parse(fh.read(), filename=full_path)
+            is_init = rel.endswith("/__init__.py")
+            for target, level, _names in self._iter_runtime_imports(tree):
+                resolved = self._resolve_import(mod_name, is_init, target, level)
+                top_pkg = resolved.split(".")[0] if resolved else ""
+                if top_pkg in forbidden[layer]:
+                    violations.append(f"{rel} imports {resolved}")
+
+        self.assertEqual(violations, [], f"Layer dependency violations: {violations}")
+
+    def test_zero_circular_imports(self):
+        """Tarjan SCC over runtime imports across all layers must find zero cycles."""
+        mods = self._collect_layer_modules(("core", "adapter", "tools", "agent", "ui", "bridge"))
+        edges = {m: set() for m in mods}
+
+        for mod_name, full_path in sorted(mods.items()):
+            with open(full_path, "r", encoding="utf-8") as fh:
+                tree = ast.parse(fh.read(), filename=full_path)
+            is_init = full_path.replace("\\", "/").endswith("/__init__.py")
+            for target, level, names in self._iter_runtime_imports(tree):
+                resolved = self._resolve_import(mod_name, is_init, target, level)
+                if resolved in mods and resolved != mod_name:
+                    edges[mod_name].add(resolved)
+                for n in names:
+                    cand = f"{resolved}.{n}" if resolved else n
+                    if cand in mods and cand != mod_name:
+                        edges[mod_name].add(cand)
+
+        idx = 0
+        indices = {}
+        lowlink = {}
+        stack = []
+        on_stack = set()
+        sccs = []
+
+        def strongconnect(v: str):
+            nonlocal idx
+            indices[v] = lowlink[v] = idx
+            idx += 1
+            stack.append(v)
+            on_stack.add(v)
+            for w in sorted(edges[v]):
+                if w not in indices:
+                    strongconnect(w)
+                    lowlink[v] = min(lowlink[v], lowlink[w])
+                elif w in on_stack:
+                    lowlink[v] = min(lowlink[v], indices[w])
+            if lowlink[v] == indices[v]:
+                comp = []
+                while True:
+                    w = stack.pop()
+                    on_stack.remove(w)
+                    comp.append(w)
+                    if w == v:
+                        break
+                if len(comp) > 1:
+                    sccs.append(comp)
+
+        for v in sorted(mods):
+            if v not in indices:
+                strongconnect(v)
+
+        self.assertEqual(sccs, [], f"Circular import SCCs detected: {sccs}")
+
+    def test_mutation_tools_registered_in_memory_and_exposure_policy(self):
+        """Every BaseTool in tools/mutations/ must be registered in __init__.py, exposure_policy, and (if mutating) MUTATION_TOOLS."""
+        import importlib
+        import inspect
+        import pkgutil
+        import tools.mutations
+        from tools.base import BaseTool
+        from bridge.exposure_policy import category_of
+        from agent.memory import MUTATION_TOOLS
+
+        init_path = os.path.join(self.project_root, "__init__.py")
+        with open(init_path, "r", encoding="utf-8") as fh:
+            init_tree = ast.parse(fh.read(), filename=init_path)
+
+        registered_classes = set()
+        for node in ast.walk(init_tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "register"
+                and len(node.args) == 1
+                and isinstance(node.args[0], ast.Call)
+                and isinstance(node.args[0].func, ast.Name)
+            ):
+                registered_classes.add(node.args[0].func.id)
+
+        discovered = []
+        for _, modname, _ in pkgutil.iter_modules(tools.mutations.__path__):
+            mod = importlib.import_module(f"tools.mutations.{modname}")
+            for cname, obj in inspect.getmembers(mod, inspect.isclass):
+                if issubclass(obj, BaseTool) and obj is not BaseTool:
+                    discovered.append((cname, obj()))
+
+        self.assertGreater(len(discovered), 0)
+        for cname, inst in discovered:
+            self.assertIn(cname, registered_classes, f"{cname} not registered in __init__.py")
+            self.assertTrue(
+                bool(category_of(inst.name)),
+                f"{inst.name} missing from bridge/exposure_policy.py",
+            )
+            if inst.risk_level != RiskLevel.READ_ONLY:
+                self.assertIn(
+                    inst.name,
+                    MUTATION_TOOLS,
+                    f"Mutating tool {inst.name} missing from agent/memory.py MUTATION_TOOLS",
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

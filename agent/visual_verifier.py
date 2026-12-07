@@ -11,7 +11,7 @@ from enum import Enum
 import json
 import re
 import threading
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from agent.context_builder import ImageResolutionError, ProviderRequestContext
 from agent.models import (
@@ -24,6 +24,37 @@ from agent.models import (
 )
 from agent.provider import BaseProvider
 from core.change_set import VerificationResult
+
+
+VISUAL_VERIFY_KEYWORDS: Tuple[str, ...] = (
+    "visually verify",
+    "verify visually",
+    "visual verification",
+    "check visually",
+    "visual check",
+    "confirm visually",
+    "visual confirmation",
+    "inspect visually",
+    "visual inspect",
+    "visual inspection",
+    "görsel doğrula",
+    "görsel olarak doğrula",
+    "görsel kontrol",
+    "görsel denetim",
+    "görsel incele",
+    "görsel teyit",
+    "görsel olarak kontrol",
+    "görsel olarak incele",
+    "görsel olarak teyit",
+)
+
+
+def should_verify_visually(text: Optional[str]) -> bool:
+    """Check if text or prompt explicitly requests visual scene verification."""
+    if not text or not isinstance(text, str):
+        return False
+    text_lower = text.lower()
+    return any(kw in text_lower for kw in VISUAL_VERIFY_KEYWORDS)
 
 
 class VisualVerificationStatus(str, Enum):

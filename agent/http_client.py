@@ -8,6 +8,7 @@ Zero Blender (bpy) dependencies. Zero JSON/SSE parsing dependencies.
 """
 
 import http.client
+import logging
 import os
 import socket
 import ssl
@@ -15,6 +16,8 @@ import threading
 from typing import Dict, Iterator, Mapping, Optional
 import urllib.error
 import urllib.request
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_CHUNK_SIZE: int = 8192
 DEFAULT_TIMEOUT_SECONDS: float = 30.0
@@ -232,8 +235,8 @@ class HttpClient:
             try:
                 raw_err_body = err.read(MAX_ERROR_SNIPPET_LENGTH)
                 snippet = raw_err_body.decode("utf-8", errors="replace").strip()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Failed to read HTTP error body snippet: %s", exc)
             finally:
                 try:
                     err.close()
@@ -319,8 +322,8 @@ class HttpClient:
             snippet = ""
             try:
                 snippet = err.read(MAX_ERROR_SNIPPET_LENGTH).decode("utf-8", errors="replace").strip()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Failed to read HTTP error body snippet: %s", exc)
             finally:
                 try:
                     err.close()
