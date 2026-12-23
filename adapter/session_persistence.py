@@ -147,6 +147,7 @@ def load_session_memory_from_scene(
     try:
         raw_payload = scene.get(SESSION_MEMORY_PROPERTY_NAME)
         if not raw_payload:
+            rt.reset_session()
             return False
 
         if _memory_deserializer is not None:
@@ -173,11 +174,13 @@ def load_session_memory_from_scene(
 
         if memory is None:
             logger.warning("Corrupted or incompatible session memory found in scene; skipped.")
+            rt.reset_session()
             return False
 
         return rt.restore_session_memory(memory)
     except Exception as exc:
         logger.warning("Failed to load session memory from scene: %s", exc)
+        rt.reset_session()
         return False
 
 

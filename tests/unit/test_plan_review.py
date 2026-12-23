@@ -165,6 +165,93 @@ class TestPlanReview(unittest.TestCase):
         self.assertEqual(rv.to_dict()["call_id"], "call_meta_123")
         self.assertEqual(rv.hud_summary()["call_id"], "call_meta_123")
 
+    def test_approve_plan_with_second_call_marks_it_not_executed(self):
+        import json
+        from agent.models import Role
+
+        rt, ad = _runtime()
+        rt.worker = MagicMock()
+        second = ToolCall(call_id="c2", tool_name="delete_object", arguments={"name": "Other"})
+        resp = ProviderResponse(
+            assistant_text=None,
+            tool_calls=[
+                ToolCall(call_id="c1", tool_name="propose_plan", arguments=_plan()),
+                second,
+            ],
+            is_final=False,
+        )
+        rt.process_event(ProviderResponseReadyEvent(response=resp, turn_id=rt.current_turn_id))
+
+        rt.approve_plan(rt.pending_plan_review.approval_id)
+
+        # Only the approved plan's own steps ran; the parallel call was never executed.
+        self.assertEqual(ad.create_primitive.call_count, 1)
+        self.assertEqual(ad.delete_object.call_count, 1)
+        self.assertEqual(ad.delete_object.call_args.kwargs.get("name"), "Cube")
+        self.assertEqual(ad.transform_object.call_count, 1)
+
+        tool_msgs = {m.tool_call_id: m for m in rt.conversation.messages if m.role == Role.TOOL}
+        self.assertEqual(set(tool_msgs), {"c1", "c2"})
+        self.assertEqual(json.loads(tool_msgs["c1"].content)["status"], "COMPLETED")
+        skipped = json.loads(tool_msgs["c2"].content)
+        self.assertEqual(skipped["type"], "NOT_EXECUTED")
+        self.assertEqual(tool_msgs["c2"].name, "delete_object")
+        rt.conversation.validate_sequence()
+        rt.worker.submit_task.assert_called_once()
+
+    def test_reject_plan_with_second_call_marks_it_not_executed(self):
+        import json
+        from agent.models import Role
+
+        rt, ad = _runtime()
+        rt.worker = MagicMock()
+        second = ToolCall(call_id="c2", tool_name="delete_object", arguments={"name": "Other"})
+        resp = ProviderResponse(
+            assistant_text=None,
+            tool_calls=[
+                ToolCall(call_id="c1", tool_name="propose_plan", arguments=_plan()),
+                second,
+            ],
+            is_final=False,
+        )
+        rt.process_event(ProviderResponseReadyEvent(response=resp, turn_id=rt.current_turn_id))
+
+        rt.reject_plan(rt.pending_plan_review.approval_id)
+
+        ad.create_primitive.assert_not_called()
+        ad.delete_object.assert_not_called()
+        ad.transform_object.assert_not_called()
+        tool_msgs = {m.tool_call_id: m for m in rt.conversation.messages if m.role == Role.TOOL}
+        self.assertEqual(set(tool_msgs), {"c1", "c2"})
+        self.assertEqual(json.loads(tool_msgs["c1"].content)["status"], "USER_REJECTED")
+        skipped = json.loads(tool_msgs["c2"].content)
+        self.assertEqual(skipped["type"], "NOT_EXECUTED")
+        rt.conversation.validate_sequence()
+        rt.worker.submit_task.assert_called_once()
+
+    def test_invalid_propose_plan_with_second_call_marks_it_not_executed(self):
+        import json
+        from agent.models import Role
+
+        rt, ad = _runtime()
+        rt.worker = MagicMock()
+        resp = ProviderResponse(
+            assistant_text=None,
+            tool_calls=[
+                ToolCall(call_id="c1", tool_name="propose_plan", arguments={"title": "", "steps": []}),
+                ToolCall(call_id="c2", tool_name="delete_object", arguments={"name": "Other"}),
+            ],
+            is_final=False,
+        )
+        rt.process_event(ProviderResponseReadyEvent(response=resp, turn_id=rt.current_turn_id))
+
+        ad.delete_object.assert_not_called()
+        tool_msgs = {m.tool_call_id: m for m in rt.conversation.messages if m.role == Role.TOOL}
+        self.assertEqual(set(tool_msgs), {"c1", "c2"})
+        self.assertEqual(json.loads(tool_msgs["c1"].content)["type"], "PLAN_VALIDATION_FAILED")
+        self.assertEqual(json.loads(tool_msgs["c2"].content)["type"], "NOT_EXECUTED")
+        rt.conversation.validate_sequence()
+
     def test_approve_plan_feedback_loop(self):
         import json
         from agent.models import Role

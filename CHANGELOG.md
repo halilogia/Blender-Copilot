@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Session isolation, plan tool batches, and non-blocking update check:** loading a `.blend` resets the runtime (cancels the active turn, clears queued prompts/events, pending approvals, history, packs, and conversation) and missing/corrupted memory clears the previous session; stale events are rejected because turn ids are not rewound. Approving, rejecting, or failing a `propose_plan` call now adds `NOT_EXECUTED` results for trailing tool calls in the same assistant message. Update check reads `bl_info` without a `1.0.0` fallback (missing versions fail explicitly) and performs the GitHub request on a daemon thread with the HUD consuming the result toast.
 - **Comprehensive architectural audit remediation & modularization (P0–P3):**
   - **Version & build excludes:** Synced `bl_info["version"]` in `__init__.py` to `(1, 18, 1)` matching `blender_manifest.toml`; excluded `.agents/`, `screenshots/`, `tools/serve_mcp_headless.py`, root `.md`, and launcher binaries from `[build].paths_exclude_pattern`.
   - **Layering & circular imports:** Moved `is_safe_path` to `core/path_safety.py`, moved `core/events.py` model imports under `TYPE_CHECKING`, removed `core/update_check.py`'s lazy `HttpClient` import (injected from `ui/operators.py`), decoupled `adapter/session_persistence.py` from `agent/memory.py` via `set_memory_codec` + `SESSION_MEMORY_PROPERTY_NAME` in `core/types.py`, moved `should_verify_visually` to `agent/visual_verifier.py` (breaking `plan_executor` ↔ `runtime`), and extracted `adapter/mutators/_common.py` (breaking the 3-way mutator cycle).
@@ -70,7 +71,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [Unreleased] - Model Report
 
 ### Added
 - `scripts/model_report.py` and `docs/MODELS.md`: which chat model drives Blender Copilot, from the stored benchmark runs (finished, calls, tool errors, minutes) and three standard tasks (`bench-model-check`, `bench-baked-bench`, `bench-terrain-forest`, same prompt for every model). First numbers: DeepSeek V4 Flash, Gemini Pro agent and Space Bunny Alpha all finished all three; Gemini needed the fewest calls, Space Bunny 141 calls for the terrain scene.

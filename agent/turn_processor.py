@@ -304,6 +304,10 @@ def _handle_propose_plan_call(
                 },
             )
             runtime._current_tool_results.append(tool_res)
+            runtime._fill_missing_tool_results(
+                "An earlier tool call in the same message ended the turn, "
+                "so this one was not run. Call it again if it is still needed."
+            )
             return _record_turn_error(
                 runtime,
                 turn_id=event.turn_id,
@@ -352,6 +356,10 @@ def _handle_propose_plan_call(
             message=err_msg,
         )
         runtime._current_tool_results.append(tool_res)
+        runtime._fill_missing_tool_results(
+            "An earlier tool call in the same message ended the turn, "
+            "so this one was not run. Call it again if it is still needed."
+        )
         return _record_turn_error(
             runtime,
             turn_id=event.turn_id,

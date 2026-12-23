@@ -7,13 +7,16 @@ All transport errors fold into UpdateStatus (no exceptions to UI).
 
 from __future__ import annotations
 
+import logging
 import re
+import threading
 from dataclasses import dataclass
-from typing import Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
-DEFAULT_REPO = "halilogia/Blender-AI-Sidebar"
+DEFAULT_REPO = "halilogia/Blender-Copilot"
 RELEASES_PATH = "/repos/{repo}/releases/latest"
 _VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+_logger = logging.getLogger(__name__)
 
 
 def parse_version(text: str) -> Tuple[int, int, int]:
@@ -27,6 +30,27 @@ def parse_version(text: str) -> Tuple[int, int, int]:
 def is_newer(current: str, latest: str) -> bool:
     """True if latest > current (tuple compare)."""
     return parse_version(latest) > parse_version(current)
+
+
+def version_string(bl_info: Any) -> str:
+    """Return 'major.minor.patch' from add-on bl_info; raise ValueError if missing or invalid."""
+    version = bl_info.get("version") if isinstance(bl_info, Mapping) else None
+    if isinstance(version, str):
+        return "%d.%d.%d" % parse_version(version)
+    if isinstance(version, (tuple, list)) and len(version) in (2, 3):
+        if all(isinstance(part, int) and not isinstance(part, bool) and part >= 0 for part in version):
+            parts = tuple(version) + ((0,) if len(version) == 2 else ())
+            return "%d.%d.%d" % parts
+    raise ValueError(f"Missing or invalid bl_info version: {version!r}.")
+
+
+def update_message(status: "UpdateStatus") -> str:
+    """Human-readable one-line result for the UI."""
+    if status.error:
+        return f"Update check failed: {status.error}"
+    if status.update_available:
+        return f"Update available: {status.latest} (current {status.current})."
+    return f"Up to date ({status.current})."
 
 
 @dataclass(frozen=True)
@@ -78,3 +102,31 @@ def check_for_updates(
     except Exception as exc:
         return UpdateStatus(current=current_version, latest=None,
                             update_available=False, error=f"{type(exc).__name__}: {exc}")
+
+
+def check_for_updates_async(
+    current_version: str,
+    *,
+    http_client: Any = None,
+    repo: str = DEFAULT_REPO,
+    timeout: float = 10.0,
+    on_result: Optional[Callable[["UpdateStatus", str], None]] = None,
+) -> threading.Thread:
+    """Run check_for_updates on a daemon thread so callers never wait on the network."""
+    def _run() -> None:
+        status = check_for_updates(
+            current_version,
+            repo=repo,
+            timeout=timeout,
+            http_client=http_client,
+        )
+        message = update_message(status)
+        if on_result is not None:
+            try:
+                on_result(status, message)
+            except Exception as exc:
+                _logger.warning("Update-check result callback failed: %s", type(exc).__name__)
+
+    thread = threading.Thread(target=_run, name="update-check", daemon=True)
+    thread.start()
+    return thread

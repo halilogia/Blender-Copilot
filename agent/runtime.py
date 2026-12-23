@@ -663,8 +663,12 @@ class AgentRuntime:
         """Restore session memory from persisted .blend state.
 
         Populates conversation with SYSTEM message and deterministic rolling memory summary.
+        Always clears the previous session first so no active turn, queued prompt,
+        pending approval, or late worker event can leak into the loaded file.
         Returns True if memory was restored, False if empty/skipped.
         """
+        self.reset_session()
+
         if memory is None:
             return False
 
@@ -687,34 +691,33 @@ class AgentRuntime:
         ):
             return False
 
-        sys_content = DEFAULT_SYSTEM_PROMPT
-        if self.conversation and self.conversation.messages and self.conversation.messages[0].role == Role.SYSTEM:
-            sys_content = self.conversation.messages[0].content or DEFAULT_SYSTEM_PROMPT
-
         new_conv = Conversation()
-        new_conv.add_message(ChatMessage(role=Role.SYSTEM, content=sys_content))
+        new_conv.add_message(ChatMessage(role=Role.SYSTEM, content=DEFAULT_SYSTEM_PROMPT))
 
         for msg in memory.build_summary_messages():
             new_conv.add_message(msg)
 
         new_conv.validate_sequence()
         self.conversation = new_conv
-        self._current_tool_results = []
-        self._pending_approval = None
-        self._pending_plan_review = None
-        self._last_plan_summary = None
-        self._active_conversation_start = None
-        self._current_tool_round = 0
-        self._current_plan_repairs = 0
-        self._streaming_text = ""
         return True
 
     def reset_session(self) -> None:
-        """Reset conversation and session state to clean initial state."""
+        """Reset conversation and session state to clean initial state.
+
+        Invalidates any active turn and drains queued events. The turn counter is
+        intentionally not rewound so a late event from the previous session can
+        never match a turn started later in the new session.
+        """
         from agent.models import Conversation
-        self.conversation = Conversation()
-        self._turn_counter = 0
+        if self._current_cancel_event is not None:
+            self._current_cancel_event.set()
+        self._current_cancel_event = None
         self._current_turn_id = None
+        self.event_queue.clear()
+        self.state_machine.reset()
+        self.conversation = Conversation()
+        self.history.clear()
+        self.active_packs.clear()
         self._current_tool_round = 0
         self._current_plan_repairs = 0
         self._streaming_text = ""
@@ -724,6 +727,11 @@ class AgentRuntime:
         self._active_conversation_start = None
         self._last_plan_summary = None
         self._last_result = None
+        self._current_prompt = ""
+        self._expected_visual_description = None
+        self._current_metrics = None
+        self._consumed_plan_tokens.clear()
+        self._last_plan_validation_error = None
         self.prompt_queue.clear()
 
     def submit_prompt(

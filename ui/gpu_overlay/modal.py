@@ -193,6 +193,14 @@ class AISIDEBAR_OT_viewport_hud(Operator):
 
             if self.sync_extras(context):
                 state_changed = True
+            try:
+                from .. import operators as _operators
+                update_message = _operators.consume_update_check_message()
+            except Exception:
+                update_message = ""
+            if update_message:
+                overlay_state.set_toast(update_message, 5.0)
+                state_changed = True
             if overlay_state.toast and not overlay_state.active_toast():
                 overlay_state.toast = ""
                 state_changed = True

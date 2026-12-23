@@ -17,7 +17,7 @@ Verifies:
 
 import json
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from agent.memory import (
     SESSION_MEMORY_PROPERTY_NAME,
@@ -26,10 +26,14 @@ from agent.memory import (
     deserialize_session_memory,
     serialize_session_memory,
 )
-from agent.models import ChatMessage, Conversation, Role, ToolCall
+from agent.models import ChatMessage, Conversation, ProviderResponse, Role, ToolCall
 from agent.runtime import AgentRuntime
+from agent.state_machine import AgentState
+from core.events import ProviderResponseReadyEvent
+from adapter import session_persistence
 from adapter.session_persistence import (
     load_session_memory_from_scene,
+    on_blend_load_post,
     save_session_memory_to_scene,
 )
 
@@ -386,6 +390,121 @@ class TestSessionPersistence(unittest.TestCase):
         self.assertNotIn("api_key", restored.verified_mutations["SensitiveCube"])
         self.assertNotIn("token", restored.verified_mutations["SensitiveCube"])
         self.assertEqual(restored.verified_mutations["SensitiveCube"]["properties"]["location"], [0.0, 0.0, 0.0])
+
+
+class TestSessionLoadIsolation(unittest.TestCase):
+    """Loading another .blend must never carry the previous file's live session over."""
+
+    @staticmethod
+    def _runtime_with_active_session():
+        runtime = AgentRuntime(provider=MagicMock(), dispatcher=MagicMock())
+        runtime.worker = MagicMock()
+        runtime.submit_prompt("A task from previous file")
+        runtime.submit_prompt("Queued prompt from previous file")
+        old_cancel = runtime._current_cancel_event
+        runtime._pending_approval = object()
+        runtime._pending_plan_review = object()
+        runtime.state_machine.transition_to(AgentState.PENDING_APPROVAL)
+        runtime.event_queue.put(
+            ProviderResponseReadyEvent(
+                response=ProviderResponse(assistant_text="late A", tool_calls=[], is_final=True),
+                turn_id="turn_1",
+            )
+        )
+        runtime.conversation.add_message(ChatMessage(role=Role.SYSTEM, content="A system"))
+        runtime.conversation.add_message(ChatMessage(role=Role.USER, content="A task from previous file"))
+        runtime.conversation.add_message(ChatMessage(role=Role.ASSISTANT, content="A answer"))
+        return runtime, old_cancel
+
+    def _assert_clean_session(self, runtime, old_cancel):
+        self.assertTrue(old_cancel.is_set(), "previous turn cancel event must be set")
+        self.assertIsNone(runtime._current_cancel_event)
+        self.assertIsNone(runtime.current_turn_id)
+        self.assertIsNone(runtime.pending_approval)
+        self.assertIsNone(runtime.pending_plan_review)
+        self.assertEqual(runtime.current_state, AgentState.IDLE)
+        self.assertEqual(runtime.queued_prompts, [])
+        self.assertEqual(list(runtime.history.items), [])
+        self.assertTrue(runtime.event_queue.is_empty(), "queued worker events must be drained")
+
+    def test_loading_scene_memory_isolates_previous_session_and_rejects_late_events(self):
+        runtime, old_cancel = self._runtime_with_active_session()
+
+        mem_b = RollingMemory()
+        mem_b.tasks = ["Task B from loaded file"]
+        mem_b.verified_mutations = {
+            "BoxB": {"operation": "create", "target": "BoxB", "status": "PASS"}
+        }
+        scene_b = MockScene()
+        scene_b[SESSION_MEMORY_PROPERTY_NAME] = serialize_session_memory(mem_b)
+
+        loaded = load_session_memory_from_scene(scene=scene_b, runtime=runtime)
+        self.assertTrue(loaded)
+        self._assert_clean_session(runtime, old_cancel)
+
+        conversation_text = "\n".join(m.content or "" for m in runtime.conversation.messages)
+        self.assertIn("Task B from loaded file", conversation_text)
+        self.assertIn("'BoxB': create", conversation_text)
+        self.assertNotIn("A task from previous file", conversation_text)
+        self.assertNotIn("A answer", conversation_text)
+        runtime.conversation.validate_sequence()
+
+        # A late worker event from the old turn is rejected, even before a new turn starts.
+        stale = ProviderResponseReadyEvent(
+            response=ProviderResponse(assistant_text="late A", tool_calls=[], is_final=True),
+            turn_id="turn_1",
+        )
+        self.assertIsNone(runtime.process_event(stale))
+        self.assertEqual(runtime.stale_events_count, 1)
+        self.assertNotIn("late A", "\n".join(m.content or "" for m in runtime.conversation.messages))
+
+        # Turn ids are not rewound, so a stale event can never match the next turn.
+        new_turn_id = runtime.submit_prompt("New task in file B")
+        self.assertEqual(new_turn_id, "turn_2")
+        self.assertNotEqual(new_turn_id, "turn_1")
+
+    def test_loading_scene_without_memory_clears_previous_session(self):
+        runtime, old_cancel = self._runtime_with_active_session()
+        scene = MockScene()
+
+        loaded = load_session_memory_from_scene(scene=scene, runtime=runtime)
+        self.assertFalse(loaded)
+        self._assert_clean_session(runtime, old_cancel)
+        self.assertEqual(runtime.conversation.messages, [])
+
+    def test_loading_corrupted_memory_clears_previous_session(self):
+        runtime, old_cancel = self._runtime_with_active_session()
+        scene = MockScene()
+        scene[SESSION_MEMORY_PROPERTY_NAME] = "CORRUPTED_NOT_JSON_DATA{{{"
+
+        loaded = load_session_memory_from_scene(scene=scene, runtime=runtime)
+        self.assertFalse(loaded)
+        self._assert_clean_session(runtime, old_cancel)
+        self.assertEqual(runtime.conversation.messages, [])
+
+    def test_on_blend_load_post_restores_or_resets_resolved_runtime(self):
+        runtime, old_cancel = self._runtime_with_active_session()
+        mem = RollingMemory()
+        mem.tasks = ["Loaded via handler"]
+        scene = MockScene()
+        scene[SESSION_MEMORY_PROPERTY_NAME] = serialize_session_memory(mem)
+
+        session_persistence.set_runtime_getter(lambda: runtime)
+        try:
+            with patch.object(session_persistence, "get_active_scene", return_value=scene):
+                on_blend_load_post()
+            self._assert_clean_session(runtime, old_cancel)
+            text = "\n".join(m.content or "" for m in runtime.conversation.messages)
+            self.assertIn("Loaded via handler", text)
+
+            empty_runtime, empty_cancel = self._runtime_with_active_session()
+            session_persistence.set_runtime_getter(lambda: empty_runtime)
+            with patch.object(session_persistence, "get_active_scene", return_value=MockScene()):
+                on_blend_load_post()
+            self._assert_clean_session(empty_runtime, empty_cancel)
+            self.assertEqual(empty_runtime.conversation.messages, [])
+        finally:
+            session_persistence.set_runtime_getter(None)
 
 
 if __name__ == "__main__":

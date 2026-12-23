@@ -177,6 +177,10 @@ def approve_plan(runtime: "AgentRuntime", approval_id: str) -> Any:
     )
     runtime.event_queue.put(ToolResultReadyEvent(tool_result=tool_res, turn_id=review.turn_id))
 
+    runtime._fill_missing_tool_results(
+        "An earlier tool call in the same message needed the user's decision, "
+        "so this one was not run. Call it again if it is still needed."
+    )
     runtime.state_machine.transition_to(AgentState.PROCESSING)
 
     err_res = _build_context_and_submit(runtime, review.turn_id)
@@ -241,6 +245,10 @@ def reject_plan(runtime: "AgentRuntime", approval_id: str) -> Any:
     )
     runtime.event_queue.put(ToolResultReadyEvent(tool_result=tool_res, turn_id=review.turn_id))
 
+    runtime._fill_missing_tool_results(
+        "An earlier tool call in the same message needed the user's decision, "
+        "so this one was not run. Call it again if it is still needed."
+    )
     runtime.state_machine.transition_to(AgentState.PROCESSING)
 
     return _build_context_and_submit(runtime, review.turn_id)

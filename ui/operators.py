@@ -1,5 +1,7 @@
 """Blender operators for AI Sidebar user interactions."""
 
+import threading
+
 import bpy
 from bpy.props import StringProperty
 from bpy.types import Operator
@@ -228,11 +230,28 @@ def get_last_copied_text() -> str:
 
 
 _last_update_message: str = ""
+_update_check_thread = None
+_update_check_pending_message: str = ""
 
 
 def get_last_update_message() -> str:
     """Return the result text of the most recent update check (for the HUD toast)."""
     return _last_update_message
+
+
+def consume_update_check_message() -> str:
+    """Return a finished update-check message once; called on the main thread."""
+    global _update_check_pending_message
+    message = _update_check_pending_message
+    _update_check_pending_message = ""
+    return message
+
+
+def _on_update_check_done(status, message: str) -> None:
+    """Worker-thread callback: only touches plain Python strings, never bpy."""
+    global _last_update_message, _update_check_pending_message
+    _last_update_message = message
+    _update_check_pending_message = message
 
 
 class AISIDEBAR_OT_copy_turn_response(Operator):
@@ -352,35 +371,34 @@ class AISIDEBAR_OT_check_updates(Operator):
         self.report({level}, text)
 
     def execute(self, context):
-        from core.update_check import check_for_updates
+        from core.update_check import check_for_updates_async, version_string
         from core.config import is_network_allowed
         import bpy as _bpy
 
-        from .. import get_runtime  # noqa: F401 (keeps import pattern consistent)
         try:
-            from ..blender_manifest import __version__ as _v  # type: ignore
-            current = _v
-        except Exception:
-            try:
-                current = context.preferences.addons[__package__.split(".")[0]].bl_info.get("version", (1, 0, 0))
-                current = ".".join(str(x) for x in current)
-            except Exception:
-                current = "1.0.0"
+            from .. import bl_info as _bl_info
+            current = version_string(_bl_info)
+        except Exception as exc:
+            _logger.warning("Could not read bl_info version: %s", exc)
+            self._say("ERROR", f"Update check failed: {exc}")
+            return {"CANCELLED"}
         online = getattr(_bpy.app, "online_access", True)
         allowed, reason = is_network_allowed("https://api.github.com", online)
         if not allowed:
             self._say("WARNING", reason)
             return {"CANCELLED"}
+        global _update_check_thread
+        if _update_check_thread is not None and _update_check_thread.is_alive():
+            self._say("INFO", "Update check is already running.")
+            return {"FINISHED"}
         from agent.http_client import HttpClient
         client = HttpClient(base_url="https://api.github.com", timeout=10.0)
-        status = check_for_updates(current, http_client=client)
-        if status.error:
-            self._say("WARNING", f"Update check failed: {status.error}")
-            return {"CANCELLED"}
-        if status.update_available:
-            self._say("INFO", f"Update available: {status.latest} (current {status.current}).")
-        else:
-            self._say("INFO", f"Up to date ({status.current}).")
+        self._say("INFO", f"Checking for updates (current {current})...")
+        _update_check_thread = check_for_updates_async(
+            current,
+            http_client=client,
+            on_result=_on_update_check_done,
+        )
         return {"FINISHED"}
 
 
