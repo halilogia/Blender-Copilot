@@ -20,8 +20,10 @@ import socket
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.parse
 from typing import Any, Dict, List, Optional
+from unittest.mock import patch
 
 from core.config import Config, is_network_allowed
 from agent.context_builder import ContextBuilder, ProviderRequestContext
@@ -722,10 +724,16 @@ class TestOpenAICompatibleProviderWithMockServer(unittest.TestCase):
         """Test 30: Remote endpoint allowed when online_access is True."""
         cfg = Config(base_url="https://api.openai.com/v1")
         provider = OpenAICompatibleProvider(cfg, online_access=True)
-        # Pre-flight check in stream_chat:
-        events = list(provider.stream_chat(ContextBuilder.build()))
-        # Will fail on DNS/connection, but NOT on network policy
-        self.assertNotEqual(events[0].message, "Network access forbidden: Blender online access is disabled in Preferences. Enable it or use a local provider (localhost).")
+        # Pre-flight check in stream_chat must allow the remote endpoint; mock the
+        # transport so the test stays offline and fails at the connection stage.
+        with patch(
+            "agent.http_client.urllib.request.urlopen",
+            side_effect=urllib.error.URLError("offline"),
+        ):
+            events = list(provider.stream_chat(ContextBuilder.build()))
+        self.assertEqual(events[0].type, ProviderErrorType.NETWORK_ERROR)
+        self.assertIn("Cannot connect to AI provider", events[0].message)
+        self.assertNotIn("online access is disabled", events[0].message)
 
     def test_31_remote_endpoint_blocked_when_online_access_disabled(self):
         """Test 31: Remote endpoint immediately yields ProviderError when online_access is False."""

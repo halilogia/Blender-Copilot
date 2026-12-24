@@ -4,7 +4,7 @@ Live task ledger for **Blender - Copilot**. Completed history stays in
 [CHANGELOG.md](CHANGELOG.md); remaining direction and its rationale live in
 [ROADMAP.md](ROADMAP.md). Update this file when a checkbox actually changes state.
 
-Current release: **v1.18.1** (Blender 5.2.2 LTS, 843 unit tests, 38/38 headless suites).
+Current release: **v1.18.1** (Blender 5.2.2 LTS, 950 unit tests, 38/38 headless suites).
 Acceptance gate: unit green + headless green + hardening green + live GUI round (user-owned).
 
 ---

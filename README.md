@@ -9,7 +9,7 @@
 [![Version](https://img.shields.io/badge/Version-1.18.1-blue.svg)](blender_manifest.toml)
 [![Blender Version](https://img.shields.io/badge/Blender-5.2%20LTS%20(min%204.2)-orange.svg)](https://www.blender.org/)
 [![Python](https://img.shields.io/badge/Python-3.11%20%7C%20Zero%20Dependencies-blue.svg)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/Tests-843%20Unit%20%7C%2038%20Integration%20Suites-brightgreen.svg)](#running-tests)
+[![CI](https://github.com/halilogia/Blender-Copilot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/halilogia/Blender-Copilot/actions/workflows/ci.yml)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 
 **Blender - Copilot** is a native, extensible AI agent built specifically for Blender 5.2 LTS. It connects modern Large Language Models (LLMs) directly to Blender's internal data model using deterministic grounding tools, safe scene mutations with atomic undo, strict policy-driven human approval gates, and a lightweight native GPU Viewport overlay.
@@ -29,7 +29,7 @@
 - **v1.2** local MCP bridge for Claude Code and other MCP clients, modeling tools, `export_gltf`, Claude Code plugin.
 - **v1.0 to v1.1** grounding, safe mutations with undo, approval gate, vision, asset import, check-only updates.
 
-Which chat model drives it best: [docs/MODELS.md](docs/MODELS.md). Verified with 843 pure-Python unit tests and 38 headless Blender suites; every feature since v1.4 was run end to end by a free chat model (demos in [demos/](demos/README.md)).
+Which chat model drives it best: [docs/MODELS.md](docs/MODELS.md). Verified with 950 pure-Python unit tests and 38 headless Blender suites; every feature since v1.4 was run end to end by a free chat model (demos in [demos/](demos/README.md)).
 
 The Godot side: [Godot AI Sidebar](https://github.com/halilogia/Godot-AI-Sidebar) can use this add-on from its own settings (Settings > Blender) to get 3D models as `.glb` files.
 
@@ -173,7 +173,7 @@ Details, security model and tool list: [docs/MCP.md](docs/MCP.md).
 - **Core & Runtime:** Python 3.11+ (100% standard library — `urllib.request`, `http.client`, `json`, `threading`, `queue`, `dataclasses`; zero external pip dependencies)
 - **Blender APIs:** `bpy`, `bmesh`, `bpy.app.timers` (main-thread event pump), `gpu` / `blf` / `SpaceView3D.draw_handler_add` (native Viewport HUD)
 - **LLM & Agent Protocols:** OpenAI-compatible Chat Completions SSE, Native Anthropic Messages SSE, Antigravity CLI (`agy`), local token-authenticated MCP HTTP bridge (`127.0.0.1`)
-- **Testing:** Python `unittest` (843 pure-Python unit tests) & headless Blender integration suites (38 suites)
+- **Testing:** Python `unittest` (950 pure-Python unit tests) & headless Blender integration suites (38 suites)
 
 ---
 
@@ -201,7 +201,7 @@ Blender Copilot/
 ├── demos/                        # Models and films made by chat models, with chats and triangle counts
 ├── docs/                         # MCP.md, MODELS.md, HIGGSFIELD.md, KNOWLEDGE.md
 ├── tests/
-│   ├── unit/                     # Pure Python suites (843 tests)
+│   ├── unit/                     # Pure Python suites (950 tests)
 │   ├── integration/              # Headless Blender 5.2 suites (38)
 │   └── run_all_blender_tests.py  # Runs every headless suite
 ├── blender_manifest.toml         # Blender 5.2 Extension manifest
@@ -357,7 +357,7 @@ Odaklanmış test çalıştırmak için:
 python tests/run_unit_tests.py tests.unit.test_prompt_queue tests.unit.test_event_router
 ```
 
-v1.18.1 durumunda 843 pure-Python unit testi ve 38 Blender integration
+v1.18.1 durumunda 950 pure-Python unit testi ve 38 Blender integration
 test dosyası bulunmaktadır (+4 yeni unit suite, +2 yeni headless suite:
 asset import 6/6, anthropic roundtrip). Headless 31/31 Blender 5.2.2 LTS’te
 doğrulanmıştır; canlı GUI turu v1.2 kabul kapısındadır.
