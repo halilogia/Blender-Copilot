@@ -246,8 +246,7 @@ def dispatch_action(context, key: str) -> None:
             overlay_state.set_toast("Log path copied")
         elif key == "menu:updates":
             ops.check_updates()
-            from .. import operators
-            overlay_state.set_toast(operators.get_last_update_message() or "Update check done", 5.0)
+            overlay_state.set_toast("Checking for updates...")
         elif key == "menu:settings":
             if load_settings_snapshot(context):
                 overlay_state.settings_test = {"state": "idle", "msg": ""}

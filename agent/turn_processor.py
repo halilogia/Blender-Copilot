@@ -519,6 +519,10 @@ def _handle_tool_calls(runtime: "AgentRuntime", event: Any, resp: Any) -> Option
                     details=tool_res.error.details,
                 )
             )
+            runtime._fill_missing_tool_results(
+                "An earlier tool call in the same message failed, "
+                "so this one was not run."
+            )
             runtime._current_turn_id = None
             return error_result
 

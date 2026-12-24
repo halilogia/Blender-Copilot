@@ -232,6 +232,7 @@ def get_last_copied_text() -> str:
 _last_update_message: str = ""
 _update_check_thread = None
 _update_check_pending_message: str = ""
+_update_check_lock = threading.Lock()
 
 
 def get_last_update_message() -> str:
@@ -242,16 +243,18 @@ def get_last_update_message() -> str:
 def consume_update_check_message() -> str:
     """Return a finished update-check message once; called on the main thread."""
     global _update_check_pending_message
-    message = _update_check_pending_message
-    _update_check_pending_message = ""
+    with _update_check_lock:
+        message = _update_check_pending_message
+        _update_check_pending_message = ""
     return message
 
 
 def _on_update_check_done(status, message: str) -> None:
     """Worker-thread callback: only touches plain Python strings, never bpy."""
     global _last_update_message, _update_check_pending_message
-    _last_update_message = message
-    _update_check_pending_message = message
+    with _update_check_lock:
+        _last_update_message = message
+        _update_check_pending_message = message
 
 
 class AISIDEBAR_OT_copy_turn_response(Operator):

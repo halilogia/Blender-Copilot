@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Tool-failure batches and HUD update toast:** A failed tool call now fills `NOT_EXECUTED` results for the remaining calls in its batch before ending the turn, so the next prompt keeps the user message and earlier tool results. The HUD update menu shows a fixed `Checking for updates...` toast while the worker runs (the result still arrives via `consume_update_check_message`), and the worker/main-thread hand-off is guarded by a lock.
 - **Session isolation, plan tool batches, and non-blocking update check:** loading a `.blend` resets the runtime (cancels the active turn, clears queued prompts/events, pending approvals, history, packs, and conversation) and missing/corrupted memory clears the previous session; stale events are rejected because turn ids are not rewound. Approving, rejecting, or failing a `propose_plan` call now adds `NOT_EXECUTED` results for trailing tool calls in the same assistant message. Update check reads `bl_info` without a `1.0.0` fallback (missing versions fail explicitly) and performs the GitHub request on a daemon thread with the HUD consuming the result toast.
 - **Comprehensive architectural audit remediation & modularization (P0–P3):**
   - **Version & build excludes:** Synced `bl_info["version"]` in `__init__.py` to `(1, 18, 1)` matching `blender_manifest.toml`; excluded `.agents/`, `screenshots/`, `tools/serve_mcp_headless.py`, root `.md`, and launcher binaries from `[build].paths_exclude_pattern`.

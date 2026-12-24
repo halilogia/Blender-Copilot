@@ -258,5 +258,171 @@ class TestCheckUpdatesOperator(unittest.TestCase):
             self._restore(saved)
 
 
+class TestUpdateMenuToast(unittest.TestCase):
+    """Clicking the HUD update menu shows a checking toast, then the worker's result."""
+
+    def _load_stack(self, bl_info):
+        repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        pkg_name = "_update_menu_test_pkg"
+
+        class FakeOperator:
+            def __init__(self):
+                self.reports = []
+
+            def report(self, level, text):
+                self.reports.append((level, text))
+
+        fake_bpy = types.ModuleType("bpy")
+        fake_props = types.ModuleType("bpy.props")
+        fake_types = types.ModuleType("bpy.types")
+        fake_props.StringProperty = lambda *args, **kwargs: ""
+        fake_types.Operator = FakeOperator
+        fake_bpy.props = fake_props
+        fake_bpy.types = fake_types
+        fake_bpy.app = types.SimpleNamespace(online_access=True)
+        fake_bpy.utils = types.SimpleNamespace(
+            register_class=lambda cls: None,
+            unregister_class=lambda cls: None,
+        )
+        fake_bpy.ops = types.SimpleNamespace(ai_sidebar=types.SimpleNamespace())
+
+        pkg = types.ModuleType(pkg_name)
+        pkg.__path__ = [repo_root]
+        pkg.bl_info = bl_info
+        pkg.get_runtime = lambda: None
+        ui_pkg = types.ModuleType(pkg_name + ".ui")
+        ui_pkg.__path__ = [os.path.join(repo_root, "ui")]
+        gpu_pkg = types.ModuleType(pkg_name + ".ui.gpu_overlay")
+        gpu_pkg.__path__ = [os.path.join(repo_root, "ui", "gpu_overlay")]
+        renderer_stub = types.ModuleType(pkg_name + ".ui.gpu_overlay.renderer")
+        renderer_stub.draw_overlay_hud = lambda *args, **kwargs: None
+
+        injected = {
+            "bpy": fake_bpy,
+            "bpy.props": fake_props,
+            "bpy.types": fake_types,
+            pkg_name: pkg,
+            pkg_name + ".ui": ui_pkg,
+            pkg_name + ".ui.gpu_overlay": gpu_pkg,
+            pkg_name + ".ui.gpu_overlay.renderer": renderer_stub,
+        }
+        saved = {}
+        for name, module in injected.items():
+            saved[name] = sys.modules.get(name)
+            sys.modules[name] = module
+        for name in (
+            pkg_name + ".ui.operators",
+            pkg_name + ".ui.text_formatting",
+            pkg_name + ".ui.gpu_overlay.state",
+            pkg_name + ".ui.gpu_overlay.menu",
+            pkg_name + ".ui.gpu_overlay.input_router",
+            pkg_name + ".ui.gpu_overlay.modal",
+        ):
+            saved[name] = sys.modules.get(name)
+
+        def load(full_name, path):
+            spec = importlib.util.spec_from_file_location(full_name, path)
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[full_name] = module
+            spec.loader.exec_module(module)
+            return module
+
+        try:
+            operators_mod = load(
+                pkg_name + ".ui.operators", os.path.join(repo_root, "ui", "operators.py")
+            )
+            ui_pkg.operators = operators_mod
+            load(
+                pkg_name + ".ui.text_formatting",
+                os.path.join(repo_root, "ui", "text_formatting.py"),
+            )
+            state_mod = load(
+                pkg_name + ".ui.gpu_overlay.state",
+                os.path.join(repo_root, "ui", "gpu_overlay", "state.py"),
+            )
+            load(
+                pkg_name + ".ui.gpu_overlay.menu",
+                os.path.join(repo_root, "ui", "gpu_overlay", "menu.py"),
+            )
+            router_mod = load(
+                pkg_name + ".ui.gpu_overlay.input_router",
+                os.path.join(repo_root, "ui", "gpu_overlay", "input_router.py"),
+            )
+            modal_mod = load(
+                pkg_name + ".ui.gpu_overlay.modal",
+                os.path.join(repo_root, "ui", "gpu_overlay", "modal.py"),
+            )
+        except Exception:
+            self._restore(saved)
+            raise
+
+        fake_bpy.ops.ai_sidebar.check_updates = (
+            lambda: operators_mod.AISIDEBAR_OT_check_updates().execute(None)
+        )
+        return {
+            "operators": operators_mod,
+            "state": state_mod,
+            "input_router": router_mod,
+            "modal": modal_mod,
+            "saved": saved,
+        }
+
+    def _restore(self, saved):
+        for name, previous in saved.items():
+            if previous is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = previous
+
+    def test_menu_updates_shows_checking_toast_then_worker_result(self):
+        stack = self._load_stack({"version": (1, 18, 1)})
+        module = stack["operators"]
+        router = stack["input_router"]
+        overlay_state = stack["state"].overlay_state
+        modal_mod = stack["modal"]
+        release = threading.Event()
+
+        class FakeHttpClient:
+            def __init__(self, base_url=None, timeout=None):
+                self.base_url = base_url
+                self.timeout = timeout
+
+            def get_json(self, endpoint, headers=None, timeout=None):
+                release.wait(2.0)
+                return {"tag_name": "v1.18.2"}
+
+        try:
+            module._update_check_thread = None
+            module._update_check_pending_message = ""
+            module._last_update_message = "Old update result"
+            overlay_state.is_open = True
+            overlay_state.toast = ""
+            overlay_state.toast_until = 0.0
+            with patch("agent.http_client.HttpClient", FakeHttpClient):
+                router.dispatch_action(None, "menu:updates")
+                self.assertEqual(overlay_state.active_toast(), "Checking for updates...")
+                self.assertTrue(module._update_check_thread.is_alive())
+
+            release.set()
+            module._update_check_thread.join(2.0)
+
+            modal_mod._router_sync_extras = lambda context: False
+            hud = modal_mod.AISIDEBAR_OT_viewport_hud()
+            hud.modal(
+                types.SimpleNamespace(area=None, screen=None),
+                types.SimpleNamespace(type="TIMER"),
+            )
+            self.assertEqual(
+                overlay_state.active_toast(),
+                "Update available: 1.18.2 (current 1.18.1).",
+            )
+        finally:
+            release.set()
+            thread = getattr(module, "_update_check_thread", None)
+            if thread is not None:
+                thread.join(2.0)
+            self._restore(stack["saved"])
+
+
 if __name__ == "__main__":
     unittest.main()
