@@ -1,0 +1,47 @@
+name: Release Blender extension
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    env:
+      BLENDER_VERSION: 4.2.23
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blender
+        run: |
+          curl -sSfL -o /tmp/blender.tar.xz "https://download.blender.org/release/Blender4.2/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+          tar -xJf /tmp/blender.tar.xz -C /tmp
+          echo "BLENDER=/tmp/blender-${BLENDER_VERSION}-linux-x64/blender" >> "$GITHUB_ENV"
+
+      - name: Build extension package
+        run: |
+          mkdir -p dist
+          "$BLENDER" --background --command extension build --source-dir . --output-dir dist
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blender-copilot-extension
+          path: dist/*.zip
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          asset=$(ls dist/*.zip | head -n 1)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$asset" --clobber
+          else
+            gh release create "$tag" "$asset" --title "Blender Copilot $tag" --generate-notes
+          fi
