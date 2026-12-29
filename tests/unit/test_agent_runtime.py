@@ -207,6 +207,39 @@ class TestAgentRuntime(unittest.TestCase):
         self.assertIn("Sahne incelemesi tamamlandı", res.final_text)
         self.assertIn("Seçim incelemesi tamamlandı", res.final_text)
 
+    def test_worker_emits_error_when_stream_ends_without_terminal_event(self):
+        import threading
+        import time
+        from core.event_queue import ThreadSafeEventQueue
+        from core.events import AgentErrorEvent
+        from agent.worker import AgentWorker
+
+        class _SilentProvider:
+            def stream_chat(self, *args, **kwargs):
+                return iter(())
+
+        q = ThreadSafeEventQueue()
+        worker = AgentWorker(provider=_SilentProvider(), event_queue=q)
+        worker.start()
+        try:
+            worker.submit_task(
+                turn_id="t-silent",
+                prompt="hi",
+                tool_results=None,
+                cancel_event=threading.Event(),
+                context={"messages": []},
+            )
+            events = []
+            deadline = time.time() + 2.0
+            while time.time() < deadline and not events:
+                events = q.drain_batch()
+                time.sleep(0.01)
+        finally:
+            worker.stop()
+        self.assertEqual(len(events), 1)
+        self.assertIsInstance(events[0], AgentErrorEvent)
+        self.assertEqual(events[0].error_type, "PROVIDER_INVALID_RESPONSE")
+
 
 if __name__ == "__main__":
     unittest.main()

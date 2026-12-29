@@ -144,6 +144,49 @@ class TestViewportCaptureIntegration(unittest.TestCase):
         self.assertFalse(res_huge.success)
         self.assertEqual(res_huge.error.type, "INVALID_ARGUMENT")
 
+    def test_07_multi_angle_grid_capture_and_zero_mutation(self):
+        """Multi-angle grid capture produces valid composite PNG and restores viewport state."""
+        from adapter.readers.viewport_reader import ViewportReader
+
+        space, _region = ViewportReader()._resolve_view3d_context()
+        r3d = space.region_3d
+        orig_loc = tuple(r3d.view_location)
+        orig_rot = tuple(r3d.view_rotation)
+        orig_dist = float(r3d.view_distance)
+        orig_shading = space.shading.type
+        orig_overlays = bool(space.overlay.show_overlays)
+
+        res = self.adapter.capture_viewport(
+            width=128,
+            height=96,
+            directions=["FRONT", "RIGHT", "TOP", "ISO"],
+            object_names=["Cube"],
+            shading="WIREFRAME",
+            overlays=False,
+        )
+        self.assertTrue(res.success, f"multi-angle capture failed: {res.error}")
+        data = res.data
+        self.assertEqual(data["directions"], ["FRONT", "RIGHT", "TOP", "ISO"])
+        self.assertEqual((data["columns"], data["rows"]), (2, 2))
+        self.assertEqual((data["width"], data["height"]), (128 * 2 + 2, 96 * 2 + 2))
+        self.assertEqual(data["objects"], ["Cube"])
+
+        png_bytes = self.adapter.get_viewport_screenshot(data["image_id"])
+        self.assertIsNotNone(png_bytes)
+        self.assertTrue(png_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
+
+        # Viewport camera, shading, and overlays must remain unchanged
+        self.assertEqual(tuple(r3d.view_location), orig_loc)
+        self.assertEqual(tuple(r3d.view_rotation), orig_rot)
+        self.assertEqual(float(r3d.view_distance), orig_dist)
+        self.assertEqual(space.shading.type, orig_shading)
+        self.assertEqual(bool(space.overlay.show_overlays), orig_overlays)
+
+        # Invalid direction returns INVALID_ARGUMENT
+        bad = self.adapter.capture_viewport(directions=["BAD_DIR"])
+        self.assertFalse(bad.success)
+        self.assertEqual(bad.error.type, "INVALID_ARGUMENT")
+
 
 def run_tests():
     print("\n========================================================")

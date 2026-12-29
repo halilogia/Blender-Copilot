@@ -72,20 +72,36 @@ class LookMutator:
         except (TypeError, ValueError):
             raise ModelingError("strength must be a number between 0 and 2.")
         scn = bpy.context.scene
-        old = bpy.data.node_groups.get(GROUP_NAME)
-        if old is not None:
-            scn.compositing_node_group = None
-            bpy.data.node_groups.remove(old)
+        use_group = hasattr(scn, "compositing_node_group")
+        if use_group:
+            old = bpy.data.node_groups.get(GROUP_NAME)
+            if old is not None:
+                scn.compositing_node_group = None
+                bpy.data.node_groups.remove(old)
+        else:
+            if key == "natural":
+                scn.use_nodes = False
+            elif scn.node_tree is not None:
+                scn.node_tree.nodes.clear()
         if key == "natural":
             push_undo_step("AI: Look natural")
             return {"preset": key, "about": LOOKS[key]["about"], "applied": []}
         look = LOOKS[key]
-        tree = bpy.data.node_groups.new(GROUP_NAME, "CompositorNodeTree")
-        tree.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
-        nodes, links = tree.nodes, tree.links
-        source = nodes.new("CompositorNodeRLayers")
-        balance = nodes.new("CompositorNodeColorBalance")
-        sink = nodes.new("NodeGroupOutput")
+        if use_group:
+            tree = bpy.data.node_groups.new(GROUP_NAME, "CompositorNodeTree")
+            tree.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+            nodes, links = tree.nodes, tree.links
+            source = nodes.new("CompositorNodeRLayers")
+            balance = nodes.new("CompositorNodeColorBalance")
+            sink = nodes.new("NodeGroupOutput")
+        else:
+            scn.use_nodes = True
+            tree = scn.node_tree
+            nodes, links = tree.nodes, tree.links
+            nodes.clear()
+            source = nodes.new("CompositorNodeRLayers")
+            balance = nodes.new("CompositorNodeColorBalance")
+            sink = nodes.new("CompositorNodeComposite")
         applied = []
 
         _set(balance, "Type", "Offset/Power/Slope (ASC-CDL)")
@@ -122,7 +138,8 @@ class LookMutator:
             except Exception:
                 pass
         links.new(last, sink.inputs[0])
-        scn.compositing_node_group = tree
+        if use_group:
+            scn.compositing_node_group = tree
         push_undo_step(f"AI: Look {key}")
         return {"preset": key, "about": look["about"], "applied": applied, "strength": amount,
                 "note": "applies to render_image, render_animation and render_contact_sheet, not to the viewport"}

@@ -53,9 +53,9 @@ class TurnMetrics:
         return {
             "turn_id": self.turn_id,
             "t_submitted": round(self.t_submitted, 4),
-            "t_first_event": round(self.t_first_event, 4) if self.t_first_event else None,
+            "t_first_event": round(self.t_first_event, 4) if self.t_first_event is not None else None,
             "t_tools_duration": round(self.t_tools_duration, 4),
-            "t_completed": round(self.t_completed, 4) if self.t_completed else None,
+            "t_completed": round(self.t_completed, 4) if self.t_completed is not None else None,
             "total_duration_sec": self.total_duration_sec,
         }
 

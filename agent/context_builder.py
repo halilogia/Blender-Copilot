@@ -214,8 +214,8 @@ class ContextBuilder:
                     content_dict = json.loads(m.content)
                     if isinstance(content_dict, dict):
                         img_id = content_dict.get("image_id")
-                except Exception:
-                    pass
+                except (ValueError, TypeError):
+                    img_id = None
 
             if img_id:
                 if img_id not in resolved_images:

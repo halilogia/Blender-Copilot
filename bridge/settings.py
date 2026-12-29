@@ -100,12 +100,34 @@ def ensure_token(settings: BridgeSettings) -> str:
 def save_settings(settings: BridgeSettings, path: Path) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = settings.to_dict()
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+    payload = json.dumps(settings.to_dict(), indent=2, sort_keys=True)
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+    # Create the temporary file already owner-only (POSIX), then atomically swap it in so the token is
+    # never visible with default permissions. On Windows the mode argument and os.chmod do not change
+    # ACLs; the file inherits the directory's ACL (normally the user profile), and hardening that ACL
+    # is left to the caller/platform.
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+        try:
+            handle = os.fdopen(fd, "w", encoding="utf-8")
+        except BaseException:
+            os.close(fd)
+            raise
+        with handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def mask_token(token: str) -> str:

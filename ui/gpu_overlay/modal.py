@@ -69,6 +69,8 @@ class AISIDEBAR_OT_viewport_hud(Operator):
         """Remove draw handler, timer, and reset overlay state."""
         global _active_modal_operator
         overlay_state.is_open = False
+        overlay_state.settings_editor = None
+        overlay_state.hover_element = None
         _active_modal_operator = None
 
         if self._draw_handler is not None:

@@ -22,10 +22,28 @@ MAX_PARTS = 400            # floating check skipped above this many loose pieces
 MAX_ZFIGHT_FACES = 60000   # z-fighting check skipped above this many faces
 
 
+_PROCEDURAL_NODE_TYPES = {
+    "TEX_NOISE", "TEX_VORONOI", "TEX_WAVE", "TEX_MUSGRAVE", "TEX_GRADIENT",
+    "TEX_MAGIC", "TEX_BRICK", "TEX_CHECKER", "VALTORGB", "LAYER_WEIGHT",
+    "FRESNEL", "AMBIENT_OCCLUSION", "BUMP", "DISPLACEMENT",
+}
+
+
 def _uses_image_texture(obj: "bpy.types.Object") -> bool:
     for slot in obj.material_slots:
         tree = getattr(slot.material, "node_tree", None) if slot.material else None
         if tree and any(n.type == "TEX_IMAGE" for n in tree.nodes):
+            return True
+    return False
+
+
+def _uses_procedural_material(obj: "bpy.types.Object") -> bool:
+    for slot in obj.material_slots:
+        tree = getattr(slot.material, "node_tree", None) if slot.material else None
+        if not tree:
+            continue
+        has_image = any(n.type == "TEX_IMAGE" for n in tree.nodes)
+        if not has_image and any(n.type in _PROCEDURAL_NODE_TYPES for n in tree.nodes):
             return True
     return False
 
@@ -67,6 +85,7 @@ def measure(obj: "bpy.types.Object") -> Dict[str, Any]:
         "closed": closed, "signed_volume": volume, "degenerate_faces": degenerate, "duplicate_verts": doubles,
         "loose_verts": loose, "scale": tuple(float(s) for s in obj.scale), "origin_outside": _origin_outside(obj),
         "has_material": any(s.material for s in obj.material_slots), "uses_image_texture": _uses_image_texture(obj),
+        "uses_procedural_material": _uses_procedural_material(obj),
         "uv_layers": len(obj.data.uv_layers), "z_min": min(p.z for p in world), "z_max": max(p.z for p in world),
         "bbox_min": tuple(min(p[i] for p in world) for i in range(3)), "bbox_max": tuple(max(p[i] for p in world) for i in range(3)),
     }

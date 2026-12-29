@@ -27,7 +27,7 @@ class TestOpenAICompatibleToolMapper(unittest.TestCase):
         self.assertEqual(fn["name"], "inspect_scene")
         self.assertEqual(fn["description"], tool.description)
         self.assertEqual(fn["parameters"]["type"], "object")
-        self.assertEqual(fn["parameters"]["properties"], {})
+        self.assertEqual(set(fn["parameters"]["properties"]), {"query", "object_type", "limit", "include_file_info"})
         self.assertFalse(fn["parameters"]["additionalProperties"])
 
     def test_inspect_selection_mapping(self):

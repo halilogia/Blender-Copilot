@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "blender-copilot": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/launch.mjs"
+      ]
+    }
+  }
+}

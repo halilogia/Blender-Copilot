@@ -9,6 +9,7 @@ Resolves configuration using the priority chain:
 
 from dataclasses import asdict, dataclass
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -33,15 +34,19 @@ def is_local_endpoint(url: str) -> bool:
     """Check if the provided URL points to a local loopback address."""
     if not url:
         return False
-    lower = url.lower()
-    # Simple, robust check without external or network modules
-    return (
-        "://localhost" in lower
-        or "://127.0.0.1" in lower
-        or "://[::1]" in lower
-        or lower.startswith("localhost")
-        or lower.startswith("127.0.0.1")
-    )
+    lower = str(url).strip().lower()
+    if not lower:
+        return False
+    # Parse authority/host without urllib to keep core/ free of network modules
+    rest = lower.split("://", 1)[1] if "://" in lower else lower
+    authority = rest.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    if "@" in authority:
+        authority = authority.rsplit("@", 1)[1]
+    if authority.startswith("["):
+        host = authority.split("]", 1)[0] + "]"
+    else:
+        host = authority.split(":", 1)[0]
+    return host in ("localhost", "127.0.0.1", "[::1]")
 
 
 def is_network_allowed(url: str, online_access_enabled: bool) -> Tuple[bool, str]:
@@ -83,7 +88,10 @@ class Config:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Config":
         """Construct a Config from a dictionary with type-coercion and safety checks."""
-        version = int(data.get("version", CURRENT_CONFIG_VERSION))
+        try:
+            version = int(data.get("version", CURRENT_CONFIG_VERSION))
+        except (ValueError, TypeError):
+            version = CURRENT_CONFIG_VERSION
         base_url = str(data.get("base_url", DEFAULT_BASE_URL)).strip()
         if not base_url:
             base_url = DEFAULT_BASE_URL
@@ -96,7 +104,7 @@ class Config:
 
         try:
             timeout_seconds = float(data.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS))
-            if timeout_seconds <= 0:
+            if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
                 timeout_seconds = DEFAULT_TIMEOUT_SECONDS
         except (ValueError, TypeError):
             timeout_seconds = DEFAULT_TIMEOUT_SECONDS
@@ -133,7 +141,10 @@ def load_config(config_path: Optional[Path] = None) -> Tuple[Config, Optional[st
             with open(config_path, "r", encoding="utf-8") as f:
                 content = f.read().strip()
                 if content:
-                    file_data = json.loads(content)
+                    parsed = json.loads(content)
+                    if not isinstance(parsed, dict):
+                        raise ValueError("Configuration root must be a JSON object.")
+                    file_data = parsed
         except Exception as exc:
             warning = f"Failed to load config file at {config_path}: {exc}. Using defaults."
             file_data = {}
@@ -157,10 +168,10 @@ def load_config(config_path: Optional[Path] = None) -> Tuple[Config, Optional[st
     if env_timeout:
         try:
             parsed_timeout = float(env_timeout)
-            if parsed_timeout > 0:
+            if math.isfinite(parsed_timeout) and parsed_timeout > 0:
                 config.timeout_seconds = parsed_timeout
         except ValueError:
-            pass
+            warning = warning or f"Invalid BLENDER_AI_TIMEOUT '{env_timeout}'; using {config.timeout_seconds}s."
 
     env_provider = os.environ.get("BLENDER_AI_PROVIDER")
     if env_provider and env_provider.strip() in PROVIDER_IDS:
@@ -181,7 +192,8 @@ def save_config(config: Config, config_path: Path) -> None:
     # Set user-only read/write on platforms that support it
     try:
         os.chmod(temp_path, 0o600)
-    except Exception:
-        pass
+    except OSError as exc:
+        # Non-POSIX filesystems may reject chmod; file contents remain valid
+        _ = exc
 
     temp_path.replace(config_path)

@@ -252,7 +252,7 @@ class AnthropicCompatibleProvider:
         try:
             resp = self.http_client.post(endpoint="/messages", payload=payload,
                                           headers=headers, cancel_event=cancel_event,
-                                          timeout=getattr(self.config, "timeout_seconds", 30.0))
+                                          timeout=getattr(self.config, "timeout_seconds", getattr(self.config, "timeout", 30.0)))
         except HttpError as err:
             yield ProviderError(turn_id=turn_id,
                                 type=self._map_status(err.status_code),
@@ -346,6 +346,12 @@ class AnthropicCompatibleProvider:
                         break
                 if done:
                     break
+            try:
+                parser.close()
+            except SSEParseError as err:
+                yield ProviderError(turn_id=turn_id, type=ProviderErrorType.INVALID_RESPONSE,
+                                    message=f"SSE stream termination error: {err.message}")
+                return
         if cancel_event and cancel_event.is_set():
             yield ProviderError(turn_id=turn_id, type=ProviderErrorType.CANCELLED,
                                 message="Stream cancelled by user.")

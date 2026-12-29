@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Blender Copilot">
+  <rect width="64" height="64" rx="14" fill="#181c20"/>
+  <path d="M32 14L49 23.5V42.5L32 52L15 42.5V23.5L32 14Z" fill="#232a31" stroke="#5ec2b7" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M32 14V32M32 32L49 23.5M32 32L15 23.5" fill="none" stroke="#5ec2b7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M32 32V52" fill="none" stroke="#3a454f" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="32" cy="32" r="4.2" fill="#5ec2b7"/>
+  <circle cx="49" cy="23.5" r="2.6" fill="#e8eef2"/>
+</svg>

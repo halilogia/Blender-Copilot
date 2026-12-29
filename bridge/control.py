@@ -9,12 +9,18 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from bridge import protocol
+from core.logging_utils import get_logger
+
+_logger = get_logger("bridge")
 from bridge.http_server import BridgeServer
 from bridge.main_thread import MainThreadExecutor
 from bridge.settings import BridgeSettings, ensure_token, load_settings, save_settings
 from bridge.tool_host import INSTRUCTIONS, RegistryToolHost
 
-PUMP_INTERVAL = 0.02
+PUMP_INTERVAL_ACTIVE = 0.02
+PUMP_INTERVAL_IDLE = 0.20
+PUMP_IDLE_DELAY = 5.0
+PUMP_INTERVAL = PUMP_INTERVAL_ACTIVE
 VERSION = "1.18.1"
 
 
@@ -28,14 +34,16 @@ class BridgeController:
         self.executor = MainThreadExecutor()
         self.server: Optional[BridgeServer] = None
         self._timer_ref: Optional[Callable[[], Optional[float]]] = None
+        self._last_activity: float = 0.0
+        self.last_error: Optional[str] = None
         self.apply_settings_to_adapter()
 
     # -- settings ---------------------------------------------------------
     def apply_settings_to_adapter(self) -> None:
         try:
             self.adapter.export_dir = self.settings.export_dir
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Could not apply export_dir to adapter: %s", exc)
 
     def update_settings(self, **changes: Any) -> None:
         for key, value in changes.items():
@@ -59,6 +67,8 @@ class BridgeController:
         mcp = protocol.McpProtocol(host, server_version=self.version, instructions=INSTRUCTIONS)
         self.server = BridgeServer(mcp, self.settings.token, self.settings.port if port is None else port)
         self.settings.port = self.server.start()
+        self.last_error = None
+        self._last_activity = time.monotonic()
         save_settings(self.settings, self.settings_path)
         self._register_timer()
         return self.server
@@ -71,11 +81,32 @@ class BridgeController:
 
     def maybe_autostart(self) -> bool:
         if self.settings.enabled and not self.is_running():
-            self.start()
-            return True
+            try:
+                self.start()
+                return True
+            except Exception as exc:
+                self.last_error = f"{type(exc).__name__}: {exc}"
+                _logger.warning("Bridge autostart failed: %s", self.last_error)
+                return False
         return False
 
     # -- main-thread pump -------------------------------------------------
+    def _pump_step(self, now: Optional[float] = None) -> Optional[float]:
+        if not self.is_running():
+            return None
+        try:
+            ran = self.executor.pump()
+        except Exception as exc:
+            _logger.exception("Bridge executor pump failed: %s", exc)
+            ran = 0
+        now = time.monotonic() if now is None else now
+        if ran > 0 or self.executor.pending() > 0:
+            self._last_activity = now
+            return PUMP_INTERVAL_ACTIVE
+        if self._last_activity > 0.0 and (now - self._last_activity) < PUMP_IDLE_DELAY:
+            return PUMP_INTERVAL_ACTIVE
+        return PUMP_INTERVAL_IDLE
+
     def _register_timer(self) -> None:
         try:
             import bpy
@@ -85,8 +116,7 @@ class BridgeController:
             return
 
         def _tick() -> Optional[float]:
-            self.executor.pump()
-            return PUMP_INTERVAL if self.is_running() else None
+            return self._pump_step()
 
         self._timer_ref = _tick
         if not bpy.app.timers.is_registered(_tick):
@@ -99,8 +129,8 @@ class BridgeController:
             import bpy
             if bpy.app.timers.is_registered(self._timer_ref):
                 bpy.app.timers.unregister(self._timer_ref)
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Failed to unregister bridge timer: %s", exc)
         self._timer_ref = None
 
     def run_headless(self, seconds: Optional[float] = None, stop_file: Optional[Path] = None) -> None:

@@ -29,11 +29,18 @@ class ExportGltfTool(BaseTool):
             "recenter": {"type": "boolean",
                          "description": "Export as if the first object's origin were at (0, 0, 0) (default true). Without it the file "
                                         "keeps the object's position in the Blender scene and the prop appears offset in the game."},
+            "overwrite": {"type": "boolean",
+                          "description": "Replace an existing .glb with this name (default false; the call is refused instead)."},
         },
         "required": ["object_names", "filename"],
         "additionalProperties": False,
     }
     risk_level = RiskLevel.LOW
+
+    def get_risk_level(self, arguments: Any) -> RiskLevel:
+        if (arguments or {}).get("overwrite"):
+            return RiskLevel.MEDIUM
+        return self.risk_level
 
     def execute(self, adapter: Any, **kwargs) -> ToolResult:
         return adapter.export_gltf(**kwargs)

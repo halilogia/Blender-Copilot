@@ -33,7 +33,7 @@ def area_bounds(area: Dict[str, Any]) -> Rect:
         cx, cy = float(center[0]), float(center[1])
         if area.get("radius") is not None:
             r = float(area["radius"])
-            if r <= 0:
+            if not (math.isfinite(r) and r > 0):
                 raise ValueError("area radius must be positive.")
             return (cx - r, cy - r, cx + r, cy + r)
         size = area.get("size")
@@ -42,7 +42,7 @@ def area_bounds(area: Dict[str, Any]) -> Rect:
         w, d = float(size[0]), float(size[1])
     except (TypeError, IndexError, KeyError):
         raise ValueError("area center must be [x, y] and size [width, depth].")
-    if w <= 0 or d <= 0:
+    if not (math.isfinite(w) and math.isfinite(d) and w > 0 and d > 0):
         raise ValueError("area size must be positive.")
     return (cx - w / 2, cy - d / 2, cx + w / 2, cy + d / 2)
 
@@ -139,6 +139,8 @@ def height_at(x: float, y: float, size: float, height: float, roughness: float, 
 
 def height_grid(size: float, resolution: int, height: float, roughness: float, seed: int, flat_radius: float = 0.0) -> List[List[float]]:
     """(resolution + 1) x (resolution + 1) heights over a square of ``size`` meters centred on the origin."""
+    if resolution <= 0:
+        raise ValueError("resolution must be positive.")
     step = size / resolution
     half = size / 2
     return [[height_at(-half + i * step, -half + j * step, size, height, roughness, seed, flat_radius) for i in range(resolution + 1)]

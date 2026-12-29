@@ -10,6 +10,8 @@ from pathlib import Path
 
 def is_safe_path(root: str | Path, candidate: str | Path) -> bool:
     """True if candidate resolves inside root (traversal guard)."""
+    if root is None or candidate is None or str(root).strip() == "" or str(candidate).strip() == "":
+        return False
     try:
         r = Path(root).resolve()
         c = (
@@ -18,5 +20,5 @@ def is_safe_path(root: str | Path, candidate: str | Path) -> bool:
             else Path(str(candidate)).resolve()
         )
         return r == c or r in c.parents
-    except Exception:
+    except (OSError, ValueError, TypeError):
         return False

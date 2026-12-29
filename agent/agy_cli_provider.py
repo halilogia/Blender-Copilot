@@ -279,6 +279,11 @@ class AgyCliProvider:
                     stream.close()
             except OSError as exc:
                 _logger.debug("agy pipe close failed: %s", exc)
+        try:
+            if proc.poll() is None:
+                proc.wait(timeout=1.0)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            _logger.debug("agy process wait failed: %s", exc)
 
     def _send(self, context: ProviderRequestContext, turn_id: str) -> bool:
         """Write the flattened prompt as one stream-json user event. False (and closed) on failure."""

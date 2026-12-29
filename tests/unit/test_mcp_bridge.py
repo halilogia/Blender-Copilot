@@ -5,6 +5,7 @@ Pure Python. Zero Blender (bpy) dependencies.
 
 import base64
 import json
+import socket
 import threading
 import time
 import unittest
@@ -14,7 +15,7 @@ import urllib.request
 from bridge import protocol
 from bridge.exposure_policy import ExposurePolicy
 from bridge.http_server import BridgeServer
-from bridge.main_thread import MainThreadExecutor
+from bridge.main_thread import MainThreadExecutor, StillRunningError
 from bridge.tool_host import RegistryToolHost
 from core.types import RiskLevel, ToolResult
 from tools.base import BaseTool
@@ -180,11 +181,37 @@ class TestGating(unittest.TestCase):
         res = RegistryToolHost(registry, _Adapter(), exposure=_open(registry), submit=slow).call_tool("zeta_read", {})
         self.assertEqual(res["error"]["type"], "TIMEOUT")
 
+        def already_running(fn, timeout=60.0):
+            raise StillRunningError("started")
+
+        res = RegistryToolHost(registry, _Adapter(), exposure=_open(registry), submit=already_running).call_tool("zeta_read", {})
+        self.assertEqual(res["error"]["type"], "STILL_RUNNING")
+        self.assertIn("task_report", res["error"]["message"])
+        self.assertIn("do not retry", res["error"]["message"])
+
         def boom(fn, timeout=60.0):
             raise RuntimeError("x")
 
         res = RegistryToolHost(registry, _Adapter(), exposure=_open(registry), submit=boom).call_tool("zeta_read", {})
         self.assertEqual(res["error"]["type"], "BRIDGE_ERROR")
+
+    def test_render_timeout_message_uses_the_long_render_window(self):
+        class _RenderTool(_ReadTool):
+            name = "render_image"
+
+        registry = ToolRegistry()
+        registry.register(_RenderTool())
+        seen = {}
+
+        def slow(fn, timeout=60.0):
+            seen["timeout"] = timeout
+            raise TimeoutError("late")
+
+        res = RegistryToolHost(registry, _Adapter(), exposure=_open(registry), submit=slow).call_tool("render_image", {})
+        self.assertEqual(res["error"]["type"], "TIMEOUT")
+        self.assertEqual(seen["timeout"], 600.0)
+        self.assertIn("600 s", res["error"]["message"])
+        self.assertNotIn("60 s", res["error"]["message"])
 
 
 class TestMainThreadExecutor(unittest.TestCase):
@@ -232,6 +259,57 @@ class TestMainThreadExecutor(unittest.TestCase):
     def test_main_thread_submit_runs_inline(self):
         self.assertEqual(MainThreadExecutor().submit(lambda: 7), 7)
 
+    def test_timeout_before_start_abandons_the_queued_call(self):
+        executor = MainThreadExecutor()
+        ran = []
+        outcome = {}
+
+        def worker():
+            try:
+                executor.submit(lambda: ran.append(1), timeout=0.05)
+            except Exception as exc:
+                outcome["exc"] = exc
+
+        t = threading.Thread(target=worker)
+        t.start()
+        t.join()
+        self.assertIsInstance(outcome["exc"], TimeoutError)
+        self.assertNotIsInstance(outcome["exc"], StillRunningError)
+        executor.pump()
+        self.assertEqual(ran, [])
+
+    def test_timeout_after_start_raises_still_running_and_work_finishes(self):
+        executor = MainThreadExecutor()
+        started = threading.Event()
+        release = threading.Event()
+        completed = threading.Event()
+        outcome = {}
+
+        def work():
+            started.set()
+            release.wait(2)
+            completed.set()
+            return "done"
+
+        def worker():
+            try:
+                outcome["value"] = executor.submit(work, timeout=0.05)
+            except Exception as exc:
+                outcome["exc"] = exc
+
+        t = threading.Thread(target=worker)
+        t.start()
+        pump_thread = threading.Thread(target=executor.pump)
+        pump_thread.start()
+        self.assertTrue(started.wait(2))
+        t.join(2)
+        self.assertIsInstance(outcome.get("exc"), StillRunningError)
+        release.set()
+        pump_thread.join(2)
+        t.join(2)
+        self.assertTrue(completed.is_set())
+        self.assertNotIn("value", outcome)
+
 
 class TestHttpServer(unittest.TestCase):
     TOKEN = "secret-token-123"
@@ -257,6 +335,33 @@ class TestHttpServer(unittest.TestCase):
         while not self._stop.is_set():
             self.executor.pump()
             time.sleep(0.005)
+
+    def _raw_post(self, raw_request, timeout=5.0):
+        with socket.create_connection(("127.0.0.1", self.port), timeout=timeout) as sock:
+            sock.sendall(raw_request)
+            response = b""
+            try:
+                while True:
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        break
+                    response += chunk
+            except socket.timeout:
+                pass
+            return response
+
+    def _raw_post_bytes(self, host_header, body=None, extra_headers=""):
+        body = json.dumps(_rpc("ping")).encode("utf-8") if body is None else body
+        head = (
+            f"POST /mcp HTTP/1.1\r\n"
+            f"Host: {host_header}\r\n"
+            f"Authorization: Bearer {self.TOKEN}\r\n"
+            f"Content-Type: application/json\r\n"
+            f"Content-Length: {len(body)}\r\n"
+            f"{extra_headers}"
+            f"Connection: close\r\n\r\n"
+        ).encode("utf-8")
+        return head + body
 
     def _post(self, body, headers=None, path="/mcp", method="POST"):
         data = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
@@ -299,11 +404,143 @@ class TestHttpServer(unittest.TestCase):
         with self.assertRaises(ValueError):
             BridgeServer(protocol.McpProtocol(_host()), "", 0)
 
+    def test_empty_origin_rejected_and_handler_has_timeout(self):
+        self.assertEqual(self._post(_rpc("ping"), headers={"Authorization": f"Bearer {self.TOKEN}", "Origin": ""})[0], 403)
+
+    def test_non_loopback_host_is_rejected(self):
+        for host in ("0.0.0.0", "192.168.1.10", "example.com", ""):
+            with self.assertRaises(ValueError):
+                BridgeServer(protocol.McpProtocol(_host()), self.TOKEN, 0, host=host)
+
+    def test_invalid_host_header_is_rejected(self):
+        invalid_hosts = [
+            "evil.example",
+            f"127.0.0.1:{self.port + 1}",
+            f"localhost:{self.port + 1}",
+            "",
+        ]
+        for host in invalid_hosts:
+            response = self._raw_post(self._raw_post_bytes(host))
+            self.assertTrue(
+                response.startswith(b"HTTP/1.1 403"),
+                f"Host {host!r} should be rejected, got {response[:80]!r}",
+            )
+
+        for host in (f"127.0.0.1:{self.port}", f"localhost:{self.port}", f"[::1]:{self.port}"):
+            response = self._raw_post(self._raw_post_bytes(host))
+            self.assertTrue(
+                response.startswith(b"HTTP/1.1 200"),
+                f"Loopback Host {host!r} should be accepted, got {response[:80]!r}",
+            )
+
+    def test_slow_body_times_out_with_408_or_clean_close(self):
+        slow_server = BridgeServer(protocol.McpProtocol(_host()), self.TOKEN, 0, timeout=0.2)
+        port = slow_server.start()
+        try:
+            body = json.dumps(_rpc("ping")).encode("utf-8")
+            head = (
+                f"POST /mcp HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{port}\r\n"
+                f"Authorization: Bearer {self.TOKEN}\r\n"
+                f"Content-Type: application/json\r\n"
+                f"Content-Length: {len(body)}\r\n"
+                f"Connection: close\r\n\r\n"
+            ).encode("utf-8")
+            started = time.perf_counter()
+            with socket.create_connection(("127.0.0.1", port), timeout=5.0) as sock:
+                sock.sendall(head + body[:2])
+                response = sock.recv(4096)
+            elapsed = time.perf_counter() - started
+            self.assertLess(elapsed, 2.0)
+            self.assertTrue(
+                response == b"" or response.startswith(b"HTTP/1.1 408"),
+                f"Expected a 408 or clean close after timeout, got {response[:80]!r}",
+            )
+        finally:
+            slow_server.stop()
+
+    def test_risk_of_fails_closed_to_high_on_classifier_error(self):
+        from core.types import RiskLevel
+        from bridge.tool_host import _risk_of
+
+        class _BrokenRiskTool:
+            name = "broken_tool"
+            risk_level = RiskLevel.READ_ONLY
+
+            def get_risk_level(self, _args):
+                raise RuntimeError("boom")
+
+        self.assertEqual(_risk_of(_BrokenRiskTool(), {}), RiskLevel.HIGH)
+
     def test_claude_command_shape(self):
         cmd = self.server.claude_add_command()
         self.assertIn("claude mcp add --transport http blender", cmd)
         self.assertIn(f":{self.port}/mcp", cmd)
         self.assertIn(self.TOKEN, cmd)
+
+
+class TestBridgeController(unittest.TestCase):
+    def _make_controller(self, enabled=False):
+        import tempfile
+        from pathlib import Path
+        from bridge import control
+
+        tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmpdir.cleanup)
+        settings_path = Path(tmpdir.name) / "bridge.json"
+        if enabled:
+            settings_path.write_text(json.dumps({"enabled": True, "port": 0, "token": "tok"}), encoding="utf-8")
+        ctrl = control.BridgeController(ToolRegistry(), _Adapter(), settings_path)
+        return control, ctrl
+
+    def test_pump_step_returns_none_when_stopped(self):
+        _control, ctrl = self._make_controller()
+        self.assertIsNone(ctrl._pump_step(now=100.0))
+
+    def test_pump_step_adaptive_intervals(self):
+        control, ctrl = self._make_controller()
+        ctrl.is_running = lambda: True  # type: ignore[method-assign]
+
+        state = {"ran": 1, "pending": 0}
+        ctrl.executor.pump = lambda: state["ran"]  # type: ignore[method-assign]
+        ctrl.executor.pending = lambda: state["pending"]  # type: ignore[method-assign]
+
+        self.assertEqual(ctrl._pump_step(now=10.0), control.PUMP_INTERVAL_ACTIVE)
+        self.assertEqual(ctrl._last_activity, 10.0)
+        # Within idle delay -> stays active
+        state["ran"] = 0
+        self.assertEqual(ctrl._pump_step(now=10.0 + control.PUMP_IDLE_DELAY - 0.1), control.PUMP_INTERVAL_ACTIVE)
+        # At idle delay -> switches to idle
+        self.assertEqual(ctrl._pump_step(now=10.0 + control.PUMP_IDLE_DELAY), control.PUMP_INTERVAL_IDLE)
+        # Pending work -> wakes back to active and updates _last_activity
+        state["pending"] = 1
+        self.assertEqual(ctrl._pump_step(now=20.0), control.PUMP_INTERVAL_ACTIVE)
+        self.assertEqual(ctrl._last_activity, 20.0)
+        self.assertEqual(control.PUMP_INTERVAL, control.PUMP_INTERVAL_ACTIVE)
+        self.assertEqual(control.VERSION, "1.18.1")
+
+    def test_pump_step_survives_pump_exception(self):
+        control, ctrl = self._make_controller()
+        ctrl.is_running = lambda: True  # type: ignore[method-assign]
+
+        def _boom():
+            raise RuntimeError("pump blew up")
+
+        ctrl.executor.pump = _boom  # type: ignore[method-assign]
+        interval = ctrl._pump_step(now=50.0)
+        self.assertEqual(interval, control.PUMP_INTERVAL_IDLE)
+
+    def test_maybe_autostart_captures_last_error_without_raising(self):
+        _control, ctrl = self._make_controller(enabled=True)
+
+        def _fail_start():
+            raise OSError("port already in use")
+
+        ctrl.start = _fail_start  # type: ignore[method-assign]
+        self.assertFalse(ctrl.maybe_autostart())
+        self.assertIsNotNone(ctrl.last_error)
+        self.assertIn("OSError", ctrl.last_error)
+        self.assertIn("port already in use", ctrl.last_error)
 
 
 if __name__ == "__main__":

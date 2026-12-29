@@ -4,9 +4,12 @@ Zero Blender dependencies. Pure Python.
 """
 
 from typing import Any, Dict
+from core.logging_utils import get_logger
 from core.types import ToolResult
 from tools.registry import ToolRegistry, ToolNotFoundError
 from agent.models import ToolCall
+
+_logger = get_logger("dispatcher")
 
 
 class ToolDispatcher:
@@ -68,8 +71,8 @@ class ToolDispatcher:
             baseline = getattr(self.adapter, "task_ensure_baseline", None)
             if callable(baseline) and tool_name not in ("task_report", "task_rollback"):
                 baseline()
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("task_ensure_baseline failed before %s: %s", tool_name, exc)
         try:
             return tool.execute(self.adapter, **arguments)
         except Exception as exc:

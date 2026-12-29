@@ -74,8 +74,14 @@ class BlenderAdapter:
         self.asset_library_root = asset_library_root
         self.export_dir = str(Path.home() / "Documents" / "BlenderCopilot" / "exports")
 
-    def inspect_scene(self) -> ToolResult:
-        """Inspect the active scene summary.
+    def inspect_scene(
+        self,
+        query: Optional[str] = None,
+        object_type: Optional[str] = None,
+        limit: Optional[int] = None,
+        include_file_info: bool = False,
+    ) -> ToolResult:
+        """Inspect the active scene summary (optionally filtered/bounded).
 
         Returns:
             ToolResult conforming to inspect_scene contract.
@@ -83,8 +89,15 @@ class BlenderAdapter:
         assert_main_thread()
         tool_name = "inspect_scene"
         try:
-            data = self._scene_reader.read()
+            data = self._scene_reader.read(query=query, object_type=object_type, limit=limit, include_file_info=include_file_info)
             return ToolResult.ok(tool_name, data)
+        except ValueError as val_err:
+            return ToolResult.fail(
+                tool=tool_name,
+                error_type="INVALID_ARGUMENT",
+                message=str(val_err),
+                details={"query": query, "object_type": object_type, "limit": limit},
+            )
         except Exception as exc:
             return ToolResult.fail(
                 tool=tool_name,
@@ -701,13 +714,21 @@ class BlenderAdapter:
         width: int = 512,
         height: int = 512,
         max_side=None,
+        directions=None,
+        object_names=None,
+        shading=None,
+        overlays=None,
     ) -> ToolResult:
-        """Capture active 3D Viewport screenshot.
+        """Capture active 3D Viewport screenshot or multi-angle grid.
 
         Args:
-            width: Desired image width in pixels (default 512).
-            height: Desired image height in pixels (default 512).
+            width: Desired image (or tile) width in pixels (default 512, or 256 per tile).
+            height: Desired image (or tile) height in pixels (default 512, or 256 per tile).
             max_side: Optional cost-guard downscale bound (64-2048).
+            directions: Optional list of up to 6 views (FRONT, BACK, LEFT, RIGHT, TOP, ISO).
+            object_names: Optional list of objects to frame when using directions.
+            shading: Optional temporary shading override (SOLID, MATERIAL, WIREFRAME, RENDERED).
+            overlays: Optional temporary overlay visibility override.
 
         Returns:
             ToolResult containing image metadata and in-memory reference.
@@ -715,14 +736,25 @@ class BlenderAdapter:
         assert_main_thread()
         tool_name = "capture_viewport"
         try:
-            data = self._viewport_reader.capture(width=width, height=height, max_side=max_side)
+            if directions is not None:
+                data = self._viewport_reader.capture_views(
+                    directions=directions,
+                    object_names=object_names,
+                    width=width,
+                    height=height,
+                    shading=shading,
+                    overlays=overlays,
+                    max_side=max_side,
+                )
+            else:
+                data = self._viewport_reader.capture(width=width, height=height, max_side=max_side)
             return ToolResult.ok(tool_name, data)
         except ValueError as val_err:
             return ToolResult.fail(
                 tool=tool_name,
                 error_type="INVALID_ARGUMENT",
                 message=str(val_err),
-                details={"width": width, "height": height, "max_side": max_side},
+                details={"width": width, "height": height, "max_side": max_side, "directions": directions},
             )
         except Exception as exc:
             return ToolResult.fail(

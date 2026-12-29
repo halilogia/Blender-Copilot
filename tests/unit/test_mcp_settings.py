@@ -2,9 +2,11 @@
 
 import json
 import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from bridge.settings import DEFAULT_PORT, BridgeSettings, ensure_token, load_settings, mask_token, save_settings
 
@@ -80,6 +82,20 @@ class TestBridgeSettings(unittest.TestCase):
         save_settings(s, self.path)
         on_disk = json.loads(self.path.read_text(encoding="utf-8"))
         self.assertEqual((on_disk["allow_gated"], on_disk["export_dir"]), (False, "C"))
+
+    @unittest.skipUnless(os.name == "posix", "owner-only mode bits are enforced on POSIX only")
+    def test_saved_file_is_owner_only_on_posix(self):
+        save_settings(BridgeSettings(token="secret"), self.path)
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+
+    def test_failed_write_leaves_existing_file_and_no_temp_file(self):
+        save_settings(BridgeSettings(port=6600, token="old-token"), self.path)
+        before = self.path.read_text(encoding="utf-8")
+        with mock.patch("bridge.settings.os.fsync", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                save_settings(BridgeSettings(port=6611, token="new-token"), self.path)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), before)
+        self.assertEqual([p.name for p in Path(self.dir.name).iterdir()], [self.path.name])
 
     def test_mask_token_never_returns_the_full_secret(self):
         token = "abcdef0123456789"

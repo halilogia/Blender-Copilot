@@ -319,11 +319,11 @@ class ModelingMutator:
     @classmethod
     def export_gltf(cls, object_names: Any, filename: str, export_dir: str, apply_modifiers: bool = True,
                     include_materials: bool = True, y_up: bool = True, recenter: bool = True,
-                    animations: bool = False) -> Dict[str, Any]:
+                    animations: bool = False, overwrite: bool = False) -> Dict[str, Any]:
         return ExportMutator.export_gltf(
             object_names=object_names, filename=filename, export_dir=export_dir,
             apply_modifiers=apply_modifiers, include_materials=include_materials,
-            y_up=y_up, recenter=recenter, animations=animations,
+            y_up=y_up, recenter=recenter, animations=animations, overwrite=overwrite,
         )
 
 

@@ -106,8 +106,8 @@ class OpenAIRequestMapper:
                         content_dict = json.loads(msg.content)
                         if isinstance(content_dict, dict):
                             img_id = content_dict.get("image_id")
-                    except Exception:
-                        pass
+                    except (ValueError, TypeError):
+                        img_id = None
 
                 if img_id:
                     if img_id not in images_dict:
@@ -511,8 +511,8 @@ class OpenAICompatibleProvider:
                         data = json.loads(payload_str)
                         if "usage" in data and isinstance(data["usage"], dict):
                             usage = data["usage"]
-                    except Exception:
-                        pass
+                    except ValueError:
+                        usage = usage
             except SSEParseError as err:
                 yield ProviderError(
                     turn_id=turn_id,

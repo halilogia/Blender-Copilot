@@ -71,6 +71,28 @@ def test_inspect_scene(adapter):
     print("[PASS] inspect_scene returns complete, deterministic summary of default scene.")
 
 
+def test_inspect_scene_filtering(adapter):
+    """Verify inspect_scene query, object_type, and limit keep full counts while filtering objects."""
+    tool = InspectSceneTool()
+    res_q = tool.execute(adapter, query="cub")
+    assert res_q.success, f"inspect_scene query failed: {res_q.error}"
+    assert [o["name"] for o in res_q.data["objects"]] == ["Cube"]
+    assert res_q.data["counts"]["total"] >= 3
+    assert res_q.data["matched_count"] == 1
+    assert res_q.data["truncated"] is False
+
+    res_lim = tool.execute(adapter, limit=1)
+    assert res_lim.success
+    assert len(res_lim.data["objects"]) == 1
+    assert res_lim.data["matched_count"] >= 3
+    assert res_lim.data["truncated"] is True
+
+    res_type = tool.execute(adapter, object_type="LIGHT")
+    assert res_type.success
+    assert all(o["type"] == "LIGHT" for o in res_type.data["objects"])
+    print("[PASS] inspect_scene filtering (query, object_type, limit) verified.")
+
+
 def test_inspect_selection(adapter):
     """Verify inspect_selection when Cube is selected vs when nothing is selected."""
     tool = InspectSelectionTool()
@@ -327,6 +349,7 @@ if __name__ == "__main__":
         adapter = BlenderAdapter()
         # Phase 3 suite
         test_inspect_scene(adapter)
+        test_inspect_scene_filtering(adapter)
         test_inspect_selection(adapter)
         test_inspect_object_existing(adapter)
         test_inspect_object_without_material(adapter)

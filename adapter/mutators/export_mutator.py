@@ -18,7 +18,7 @@ class ExportMutator:
     @classmethod
     def export_gltf(cls, object_names: Any, filename: str, export_dir: str, apply_modifiers: bool = True,
                     include_materials: bool = True, y_up: bool = True, recenter: bool = True,
-                    animations: bool = False) -> Dict[str, Any]:
+                    animations: bool = False, overwrite: bool = False) -> Dict[str, Any]:
         object_names = as_list(object_names)
         if not isinstance(object_names, list) or not object_names:
             raise ModelingError("object_names must be a non-empty list of object names.")
@@ -38,8 +38,10 @@ class ExportMutator:
             objs.extend(c for o in list(objs) for c in o.children_recursive if c not in objs)
             recenter = False
         folder = Path(export_dir).expanduser()
-        folder.mkdir(parents=True, exist_ok=True)
         path = folder / name
+        if path.exists() and not overwrite:
+            raise ModelingError(f"'{name}' already exists in {folder}; pass overwrite=true to replace it.")
+        folder.mkdir(parents=True, exist_ok=True)
         # Game engines place the file's root node at its position in the Blender scene, so a prop modelled at
         # (12, 0, 0) would sit 12 m away from its collision body. recenter shifts the exported objects so the first
         # object's origin lands on (0, 0, 0) and puts everything back afterwards.

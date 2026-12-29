@@ -91,8 +91,8 @@ class HttpResponse:
                 self._closed = True
                 try:
                     self.raw_response.close()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Failed to close HTTP response: %s", exc)
 
     def __enter__(self) -> "HttpResponse":
         return self
@@ -118,9 +118,19 @@ class HttpResponse:
                         chunk = self.raw_response.read1(self.chunk_size)
                     else:
                         chunk = self.raw_response.read(self.chunk_size)
-                except (OSError, ValueError, http.client.HTTPException):
-                    # Connection closed, aborted, or socket closed by another thread
-                    break
+                except (OSError, ValueError, http.client.HTTPException) as exc:
+                    # Expected interruption: cancellation or a local close().
+                    if self._closed or (self.cancel_event and self.cancel_event.is_set()):
+                        break
+                    if isinstance(exc, (socket.timeout, TimeoutError)) or "timed out" in str(exc).lower():
+                        raise HttpTimeoutError(
+                            message=f"Stream from {self.url} timed out while reading response body.",
+                            details=str(exc),
+                        ) from exc
+                    raise HttpConnectionError(
+                        message=f"Connection error while reading stream from {self.url}: {exc}",
+                        details=str(exc),
+                    ) from exc
 
                 if not chunk:
                     break
@@ -240,8 +250,8 @@ class HttpClient:
             finally:
                 try:
                     err.close()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Failed to close HTTP error stream: %s", exc)
 
             raise HttpError(
                 status_code=err.code,
@@ -327,8 +337,8 @@ class HttpClient:
             finally:
                 try:
                     err.close()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Failed to close HTTP error stream: %s", exc)
             raise HttpError(status_code=err.code, message=str(err.reason),
                             headers=dict(err.headers) if err.headers else {}, body_snippet=snippet) from err
         except urllib.error.URLError as err:

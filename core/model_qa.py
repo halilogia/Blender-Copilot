@@ -57,6 +57,15 @@ def object_issues(stats: Dict[str, Any]) -> List[Dict[str, Any]]:
     if stats.get("uses_image_texture") and not stats.get("uv_layers", 0):
         out.append(_issue(WARN, "MISSING_UV", f"{name}: the material uses an image texture but the mesh has no UV map.",
                           "unwrap_uv (in the textures pack: enable_tools if it is missing) before texturing", [name]))
+    if stats.get("uses_procedural_material") and not stats.get("uses_image_texture"):
+        fix = (
+            "unwrap_uv then bake_material (in the textures pack: enable_tools if missing) before export_gltf"
+            if not stats.get("uv_layers", 0)
+            else "bake_material (in the textures pack: enable_tools if missing) before export_gltf"
+        )
+        out.append(_issue(WARN, "UNBAKED_PROCEDURAL_MATERIAL",
+                          f"{name}: uses procedural shader nodes that are lost on glTF export.",
+                          fix, [name]))
     if stats.get("z_max", 0.0) < -SINK_TOLERANCE:
         out.append(_issue(FAIL, "BELOW_GROUND", f"{name}: the whole object is below the ground (top at {stats['z_max']:.2f} m).",
                           "transform_object to raise it so its bottom rests on z = 0", [name]))

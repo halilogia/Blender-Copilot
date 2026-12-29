@@ -10,6 +10,7 @@ Pure Python — 100% testable without Blender dependencies.
 
 from dataclasses import dataclass, field
 from enum import Enum
+import math
 from typing import Any, Dict, List, Optional, Tuple
 
 
@@ -237,19 +238,19 @@ def validate_asset_spec(spec: AssetSpec) -> List[str]:
     errors: List[str] = []
 
     # 1. Dimensional sanity (must be positive, non-zero, within plausible game scale)
-    if spec.dimensions.length <= 0:
+    if not math.isfinite(spec.dimensions.length) or spec.dimensions.length <= 0:
         errors.append(f"dimensions.length must be positive (got {spec.dimensions.length})")
-    if spec.dimensions.width <= 0:
+    if not math.isfinite(spec.dimensions.width) or spec.dimensions.width <= 0:
         errors.append(f"dimensions.width must be positive (got {spec.dimensions.width})")
-    if spec.dimensions.height <= 0:
+    if not math.isfinite(spec.dimensions.height) or spec.dimensions.height <= 0:
         errors.append(f"dimensions.height must be positive (got {spec.dimensions.height})")
 
     # 2. Bevel width safety (prevent self-intersecting / inverted geometry)
     bevel_w = spec.parameters.get("bevel_width", 0.03)
-    if bevel_w < 0:
+    if not math.isfinite(bevel_w) or bevel_w < 0:
         errors.append(f"parameters.bevel_width cannot be negative (got {bevel_w})")
     min_dim = min(spec.dimensions.length, spec.dimensions.width, spec.dimensions.height)
-    if bevel_w > min_dim * 0.25:
+    if math.isfinite(bevel_w) and math.isfinite(min_dim) and bevel_w > min_dim * 0.25:
         errors.append(
             f"parameters.bevel_width ({bevel_w:.3f}m) exceeds 25% of smallest dimension ({min_dim:.3f}m); "
             "will cause inverted normals or mesh collapse"

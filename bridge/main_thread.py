@@ -9,6 +9,10 @@ import threading
 from typing import Any, Callable, Optional
 
 
+class StillRunningError(Exception):
+    """The main thread already started the call, so it may still change the scene despite the timeout."""
+
+
 class MainThreadExecutor:
     def __init__(self, main_thread: Optional[threading.Thread] = None):
         self._queue: "queue.Queue" = queue.Queue()
@@ -19,10 +23,13 @@ class MainThreadExecutor:
         if threading.current_thread() is self._main:
             return fn()
         done = threading.Event()
-        box: dict = {}
+        box: dict = {"lock": threading.Lock()}
         self._queue.put((fn, done, box))
         if not done.wait(timeout):
-            box["abandoned"] = True
+            with box["lock"]:
+                if box.get("started"):
+                    raise StillRunningError(f"main thread started the call but it is still running after {timeout} s")
+                box["abandoned"] = True
             raise TimeoutError(f"main thread did not run the call within {timeout} s")
         if "exc" in box:
             raise box["exc"]
@@ -36,7 +43,13 @@ class MainThreadExecutor:
                 fn, done, box = self._queue.get_nowait()
             except queue.Empty:
                 break
-            if not box.get("abandoned"):
+            with box["lock"]:
+                if not box.get("abandoned"):
+                    box["started"] = True
+                    run = True
+                else:
+                    run = False
+            if run:
                 try:
                     box["value"] = fn()
                 except BaseException as exc:  # noqa: BLE001 - handed back to the waiting thread

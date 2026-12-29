@@ -33,7 +33,9 @@ class TestRuntimeIsolationAndSecurity(unittest.TestCase):
     def _get_python_files(self, rel_dir: str):
         target_dir = os.path.join(self.project_root, rel_dir)
         py_files = []
-        for root, _, files in os.walk(target_dir):
+        for root, dirs, files in os.walk(target_dir):
+            dirs[:] = [d for d in dirs if d not in (".git", "__pycache__")
+                       and not os.path.isdir(os.path.join(root, d, ".git"))]
             for f in files:
                 if f.endswith(".py"):
                     py_files.append(os.path.join(root, f))
@@ -86,7 +88,7 @@ class TestRuntimeIsolationAndSecurity(unittest.TestCase):
         forbidden_calls = {"eval", "exec"}
         forbidden_modules = {"subprocess", "urllib", "requests", "http.client", "socket"}
 
-        for folder in ["core", "agent", "tools", "adapter", "ui"]:
+        for folder in ["core", "agent", "tools", "adapter", "ui", "bridge"]:
             files = self._get_python_files(folder)
             for file_path in files:
                 # Designated transport and launcher modules
@@ -248,7 +250,9 @@ class TestArchitecturalHardening(unittest.TestCase):
             layer_dir = os.path.join(self.project_root, layer)
             if not os.path.isdir(layer_dir):
                 continue
-            for root, _, files in os.walk(layer_dir):
+            for root, dirs, files in os.walk(layer_dir):
+                dirs[:] = [d for d in dirs if d not in (".git", "__pycache__")
+                           and not os.path.isdir(os.path.join(root, d, ".git"))]
                 for f in files:
                     if not f.endswith(".py"):
                         continue

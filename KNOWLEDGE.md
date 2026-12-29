@@ -61,6 +61,8 @@ A new mutation tool needs **all** of these or verification fails closed:
 - **Mesh edits prefer `bmesh`** over screen-context `bpy.ops`, which needs a fragile editor context.
 - **`agy_cli` limits:** text only (`PROVIDER_UNSUPPORTED` for images), tool calls arrive as a JSON block, and a missing binary is `CONFIGURATION_ERROR` (never a hang).
 - **Tool packs save context:** core modeling tools are always sent; `film`, `characters`, `textures`, `world` load by keyword or `enable_tools`. Over MCP all tools stay visible.
+- **Blender 4.2–4.5 vs 5.0+ API differences:** Resolve Eevee engine dynamically via `RenderSettings.bl_rna.properties["engine"].enum_items` (`BLENDER_EEVEE_NEXT` vs `BLENDER_EEVEE`), and branch compositor access on `hasattr(scn, "compositing_node_group")` (`scn.compositing_node_group` on 5.0+ vs `scn.use_nodes`/`scn.node_tree` on 4.2–4.5).
+- **Endpoint & bridge fail-closed rules:** `core/config.py` `is_local_endpoint` must parse exact authority/host without `urllib` (never substring `"://localhost"`), and `bridge/tool_host.py` `_risk_of()` must default to `RiskLevel.HIGH` on errors.
 
 ---
 

@@ -153,6 +153,37 @@ class MockServerHandler(http.server.BaseHTTPRequestHandler):
                 # Client cancelled/closed socket
                 pass
 
+        elif path == "/mid_stream_timeout":
+            # Send one chunk, then stall longer than the client's read timeout.
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", "1000")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            try:
+                self.wfile.write(b"first_part\n")
+                self.wfile.flush()
+                time.sleep(0.6)
+                self.wfile.write(b"late_part\n")
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+
+        elif path == "/mid_stream_disconnect":
+            # Send one valid chunk, then drop the connection without the terminal 0-chunk.
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            partial = b"data: partial\n\n"
+            try:
+                self.wfile.write(f"{len(partial):x}\r\n".encode("ascii") + partial + b"\r\n")
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            self.close_connection = True
+
         elif path == "/sse_stream":
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -346,6 +377,51 @@ class TestHttpClientWithMockServer(unittest.TestCase):
         self.assertLessEqual(chunks_received, 5)
         # Latency should be well within tight bounds (< 150ms on local loopback)
         self.assertLess(latency_ms, 250.0)
+
+    def test_mid_stream_timeout_raises_timeout_error(self):
+        """A socket timeout after the first chunk must raise HttpTimeoutError, not look like EOF."""
+        short_timeout_client = HttpClient(base_url=self.base_url, timeout=0.15)
+        resp = short_timeout_client.post("/mid_stream_timeout", payload=b"")
+        self.assertEqual(resp.status_code, 200)
+        received = []
+        with self.assertRaises(HttpTimeoutError):
+            for chunk in resp:
+                received.append(chunk)
+        self.assertIn(b"first_part", b"".join(received))
+        self.assertTrue(resp.is_closed)
+
+    def test_mid_stream_disconnect_raises_connection_error(self):
+        """A dropped connection mid-chunk must raise HttpConnectionError, not look like EOF."""
+        resp = self.client.post("/mid_stream_disconnect", payload=b"")
+        self.assertEqual(resp.status_code, 200)
+        received = []
+        with self.assertRaises(HttpConnectionError):
+            for chunk in resp:
+                received.append(chunk)
+        self.assertIn(b"data: partial", b"".join(received))
+        self.assertTrue(resp.is_closed)
+
+    def test_cancel_interrupt_exception_is_not_raised(self):
+        """A read exception caused by cancellation is treated as a clean stop."""
+        cancel_event = threading.Event()
+
+        class _CancelDuringRead:
+            def read1(self, _size):
+                cancel_event.set()
+                raise ConnectionResetError("socket closed by cancellation")
+
+            def close(self):
+                pass
+
+        resp = HttpResponse(
+            raw_response=_CancelDuringRead(),
+            status_code=200,
+            headers={},
+            url="http://127.0.0.1/test",
+            cancel_event=cancel_event,
+        )
+        self.assertEqual(list(resp), [])
+        self.assertTrue(resp.is_closed)
 
     def test_headers_and_auth_handling(self):
         """Test header serialization, Authorization presence, and omission when empty."""

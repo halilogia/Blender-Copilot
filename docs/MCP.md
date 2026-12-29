@@ -4,14 +4,14 @@ Blender Copilot can be driven by external agents (Claude Code, Codex, any MCP cl
 
 ## What you get
 
-- **An MCP bridge** inside Blender (or a headless Blender): the same tools the in-Blender agent uses (53 over MCP), exposed with the same safety rules.
+- **An MCP bridge** inside Blender (or a headless Blender): the same tools the in-Blender agent uses (56 over MCP), exposed with the same safety rules.
 - **Ready-made and modeling tools**, all allow-listed and undoable: `create_prop` (18 props in one call), `create_primitive`, `create_mesh`, `create_extrusion` (an outline pushed along an axis into a solid), `create_beam` (a box or cylinder bar between two points, tapered if you like), `mesh_edit` (extrude, inset, bevel, loop cut, knife plane, bridge, dissolve, separate, apply modifiers ...), `polish_model`, `join_objects`, `parent_object`, `apply_transform`, `set_origin`, `add_shape_modifier`, `frame_view`, `export_gltf`.
 - **Look tools**: `set_material` (colour or procedural preset), `unwrap_uv`, `bake_material` (so a `.glb` keeps a procedural look), `set_shading`.
 - **World tools**: `create_terrain`, `scatter`.
 - **Numbers instead of eyes**: `check_model`, `check_shot`, `task_report` (what the task changed), and `task_rollback` (undo the whole task, verified; needs the gated-tools setting over MCP).
 - **Cinematic tools** to direct a film from chat: `set_environment` (9 lights), `camera_move` (50 moves), `camera_settings`, `set_look`, `render_image`, `render_contact_sheet`, `render_animation` (MP4), `edit_video`, `render_shots`, `make_soundtrack`.
 - **Character tools**: `rig_character`, `animate_character`, `animate_sequence`, `character_library`, camera `follow`, animated glb export.
-- **A Claude Code plugin** with four skills (`blender-game-assets`, `blender-to-godot`, `blender-cinematic-shot`, `blender-character-animation`) and `/blender-connect`.
+- **Claude Code & Antigravity plugins** with 10 skills (the `blender-copilot` Antigravity entrypoint plus 9 workflow skills: `blender-game-assets`, `blender-to-godot`, `blender-cinematic-shot`, `blender-character-animation`, `blender-character-artist`, `blender-vehicle-artist`, `blender-lego-artist`, `blender-procedural-pipeline`, `blender-asset-optimization`) and `/blender-connect`.
 - Which model drives it best: [MODELS.md](MODELS.md).
 
 ## Working principle: tool-first for Blender state, file-first for external files
@@ -28,7 +28,7 @@ A `.blend` file is binary, so an outside agent cannot edit a scene the way it ed
 - **No arbitrary code.** There is no exec/eval tool. Modeling is done with bounded, validated operations (vertex and face limits, allow-listed mesh operations, file names without folders).
 - **Approval gate stays.** Tools with risk MEDIUM or higher (`delete_object`, boolean modifiers) are refused over MCP with `APPROVAL_REQUIRED` unless you switch on **Gated tools: allowed** in the panel (or `--allow-gated` / `BLENDER_COPILOT_MCP_ALLOW_GATED=1` for headless jobs).
 - Files are written only by `export_gltf`, into the export folder you configure, as `<name>.glb`.
-- Every mutation is one Ctrl+Z step; tool calls run on Blender's main thread through a queue (bpy is not thread safe).
+- Every mutation is one Ctrl+Z step; tool calls run on Blender's main thread through a queue (bpy is not thread safe). A call that times out before Blender starts it returns `TIMEOUT` and is dropped from the queue; if Blender already started it, the reply is `STILL_RUNNING` and the client must not retry blindly because the scene change may still complete.
 
 ## Start it
 
@@ -40,7 +40,7 @@ A `.blend` file is binary, so an outside agent cannot edit a scene the way it ed
 claude mcp add --transport http blender http://127.0.0.1:6590/mcp --header "Authorization: Bearer <token>"
 ```
 
-The port and a generated token are stored in `mcp_bridge.json` next to the add-on configuration (owner-only file). Set `BLENDER_COPILOT_MCP=1` to start the bridge whenever the add-on registers.
+The port and a generated token are stored in `mcp_bridge.json` next to the add-on configuration (owner-only `0600` file on POSIX, written atomically; on Windows it inherits the user profile directory's ACL). Set `BLENDER_COPILOT_MCP=1` to start the bridge whenever the add-on registers.
 
 ### Headless (no window: automation, CI, overnight jobs)
 
@@ -50,6 +50,18 @@ blender --background --python tools/serve_mcp_headless.py -- --port 6592 --expor
 
 It prints `MCP_READY <endpoint>` and writes the endpoint and token to `<temp>/blender_copilot_mcp.json`; create `<temp>/blender_copilot_mcp.stop` to shut it down. Options: `--token`, `--allow-gated`, `--seconds`.
 
+### Zero-config stdio proxy (auto-launches headless Blender when closed)
+
+```json
+"blender-copilot": {
+  "command": "node",
+  "args": ["<repo>/tools/mcp_proxy.mjs"],
+  "env": { "BLENDER_COPILOT_MCP_ALLOW_GATED": "1" }
+}
+```
+
+`tools/mcp_proxy.mjs` connects to a live Blender GUI bridge if one is already running, or automatically spawns headless `blender --background --python tools/serve_mcp_headless.py` on demand and shuts it down cleanly when the client closes.
+
 ### With the Claude Code plugin
 
 ```bash
@@ -57,6 +69,10 @@ claude plugin marketplace add halilogia/Blender-Copilot && claude plugin install
 ```
 
 Then `/blender-connect` in Claude Code explains and performs the connection for either mode.
+
+### Antigravity plugin
+
+The `plugin/` folder is also a native Antigravity plugin (`plugin/plugin.json`, `plugin/mcp_config.json`, `plugin/assets/logo.svg`, `plugin/scripts/launch.mjs`, and `plugin/skills/blender-copilot/SKILL.md`). `plugin/mcp_config.json` registers the `blender-copilot` stdio server via `node ${PLUGIN_ROOT}/scripts/launch.mjs`, which locates `tools/mcp_proxy.mjs` inside the repo (or via `BLENDER_COPILOT_REPO` when installed outside the checkout) and connects to the live Blender bridge or spawns headless Blender (`BLENDER_PATH` / `BLENDER_BIN`).
 
 ## Settings and environment
 

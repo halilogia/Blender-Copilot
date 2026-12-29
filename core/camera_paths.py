@@ -115,8 +115,8 @@ def camera_samples(preset: str, frames: int, center: Sequence[float], radius: fl
         raise ValueError(f"frames must be at least {MIN_FRAMES}.")
     c: Vec = (float(center[0]), float(center[1]), float(center[2]))
     r = max(float(radius), 0.05)
-    d = float(distance) if distance else r * 2.8
-    if d <= 0:
+    d = float(distance) if distance is not None else r * 2.8
+    if not math.isfinite(d) or d <= 0:
         raise ValueError("distance must be positive.")
     k = max(0.0, float(intensity))
     f0 = float(focal_length)

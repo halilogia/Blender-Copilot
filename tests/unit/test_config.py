@@ -119,6 +119,23 @@ class TestConfig(unittest.TestCase):
         allowed, _ = is_network_allowed("https://api.openai.com/v1", online_access_enabled=True)
         self.assertTrue(allowed)
 
+    def test_is_local_endpoint_rejects_spoofing_and_non_finite_timeout(self):
+        from core.path_safety import is_safe_path
+        self.assertFalse(is_local_endpoint("https://localhost.evil.com/v1"))
+        self.assertFalse(is_local_endpoint("https://evil.com/?next=http://localhost"))
+        self.assertFalse(is_local_endpoint("http://127.0.0.1.evil.com/v1"))
+        self.assertTrue(is_local_endpoint("http://localhost:11434/v1"))
+        self.assertTrue(is_local_endpoint("http://127.0.0.1:8000"))
+        self.assertTrue(is_local_endpoint("http://[::1]:8000"))
+
+        cfg = Config.from_dict({"timeout_seconds": float("nan")})
+        self.assertEqual(cfg.timeout_seconds, 30.0)
+        cfg_inf = Config.from_dict({"timeout_seconds": float("inf")})
+        self.assertEqual(cfg_inf.timeout_seconds, 30.0)
+
+        self.assertFalse(is_safe_path(self.temp_dir, None))
+        self.assertFalse(is_safe_path(self.temp_dir, ""))
+
 
 if __name__ == "__main__":
     unittest.main()

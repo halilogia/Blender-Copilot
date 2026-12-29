@@ -376,7 +376,7 @@ class CharacterMutator:
 
     @classmethod
     def character_library(cls, export_dir: str, action: str = "list", name: Any = None, rig: Any = None,
-                          location: Any = None) -> Dict[str, Any]:
+                          location: Any = None, overwrite: bool = False) -> Dict[str, Any]:
         """Save a rigged character to a .blend in the export folder, list saved ones, or bring one back into the scene.
 
         The same character can then appear in any later scene or shot with the same look and the same rig.
@@ -395,6 +395,8 @@ class CharacterMutator:
             raise ModelingError("name must be a plain name (letters, digits, _ -), no folders.")
         path = folder / f"{stem}.blend"
         if kind == "save":
+            if path.exists() and not overwrite:
+                raise ModelingError(f"'{path.name}' already exists in the character library; pass overwrite=true to replace it.")
             rig_obj = bpy.data.objects.get(str(rig or "").strip())
             if rig_obj is None or "character_roles" not in rig_obj:
                 raise ModelingError(f"'{rig}' is not a rig made by rig_character.")

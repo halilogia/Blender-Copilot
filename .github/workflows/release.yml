@@ -16,6 +16,56 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run unit tests
+        run: python tests/run_unit_tests.py
+
+      - name: Verify tag matches extension version
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python - <<'PY'
+          import ast
+          import os
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"]
+          manifest = tomllib.loads(Path("blender_manifest.toml").read_text(encoding="utf-8"))
+          manifest_version = str(manifest.get("version", ""))
+
+          tree = ast.parse(Path("__init__.py").read_text(encoding="utf-8"))
+          bl_info = next(
+              (
+                  ast.literal_eval(node.value)
+                  for node in tree.body
+                  if isinstance(node, ast.Assign)
+                  and any(isinstance(target, ast.Name) and target.id == "bl_info" for target in node.targets)
+              ),
+              None,
+          )
+          if not isinstance(bl_info, dict) or "version" not in bl_info:
+              sys.exit("__init__.py has no bl_info['version']")
+          bl_info_version = ".".join(str(part) for part in bl_info["version"])
+
+          errors = []
+          if manifest_version != bl_info_version:
+              errors.append(
+                  f"blender_manifest.toml version ({manifest_version}) does not match "
+                  f"__init__.py bl_info version ({bl_info_version})"
+              )
+          if tag != f"v{manifest_version}":
+              errors.append(f"release tag {tag} does not match extension version v{manifest_version}")
+          if errors:
+              sys.exit("\n".join(errors))
+          print(f"Release tag {tag} matches extension version {manifest_version}")
+          PY
+
       - name: Install Blender
         run: |
           curl -sSfL -o /tmp/blender.tar.xz "https://download.blender.org/release/Blender4.2/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
@@ -28,6 +78,17 @@ jobs:
           "$BLENDER" --background --command extension build --source-dir . --output-dir dist
           ls -la dist
 
+      - name: Validate extension package
+        run: |
+          mapfile -t zips < <(find dist -maxdepth 1 -type f -name '*.zip' | sort)
+          if [ "${#zips[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one extension zip in dist/, found ${#zips[@]}"
+            ls -la dist
+            exit 1
+          fi
+          "$BLENDER" --background --command extension validate "${zips[0]}"
+          echo "EXTENSION_ZIP=${zips[0]}" >> "$GITHUB_ENV"
+
       - uses: actions/upload-artifact@v4
         with:
           name: blender-copilot-extension
@@ -39,7 +100,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF_NAME}"
-          asset=$(ls dist/*.zip | head -n 1)
+          asset="$EXTENSION_ZIP"
+          if [ -z "$asset" ] || [ ! -f "$asset" ]; then
+            echo "::error::Extension package path is missing"
+            exit 1
+          fi
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "$asset" --clobber
           else

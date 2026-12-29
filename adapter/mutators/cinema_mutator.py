@@ -22,6 +22,20 @@ from core.camera_paths import FOLLOW_PRESETS, PRESETS, camera_rolls, camera_samp
 CAMERA_NAME = "ShotCamera"
 TARGET_NAME = "ShotTarget"
 RENDER_ENGINES = {"eevee": "BLENDER_EEVEE", "cycles": "CYCLES"}
+
+
+def _resolve_render_engine(key: str) -> str:
+    """Resolve logical engine key ('eevee' | 'cycles') across Blender 4.2-4.5 (BLENDER_EEVEE_NEXT) and 5.0+ (BLENDER_EEVEE)."""
+    if key == "eevee":
+        try:
+            items = bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items
+            if "BLENDER_EEVEE" in items:
+                return "BLENDER_EEVEE"
+            if "BLENDER_EEVEE_NEXT" in items:
+                return "BLENDER_EEVEE_NEXT"
+        except Exception as exc:
+            logger.debug("Could not inspect RenderSettings engine enum items: %s", exc)
+    return RENDER_ENGINES[key]
 MAX_WIDTH, MAX_HEIGHT = 1920, 1080
 MIN_SIDE = 64
 STEM_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\-]{0,60}$")
@@ -248,7 +262,7 @@ class CinemaMutator:
             _link(obj)
             ground_name = obj.name
 
-        scn.render.engine = "BLENDER_EEVEE"
+        scn.render.engine = _resolve_render_engine("eevee")
         try:
             try:
                 scn.view_settings.view_transform = "Khronos PBR Neutral"      # rolls highlights off, keeps colours
@@ -372,7 +386,7 @@ class CinemaMutator:
                  "path": r.filepath, "frame": scn.frame_current, "start": scn.frame_start, "end": scn.frame_end,
                  "media": getattr(r.image_settings, "media_type", None), "fmt": r.image_settings.file_format,
                  "transparent": r.film_transparent, "color_mode": r.image_settings.color_mode}
-        r.engine = RENDER_ENGINES[key]
+        r.engine = _resolve_render_engine(key)
         r.resolution_x, r.resolution_y, r.resolution_percentage = width, height, 100
         r.film_transparent = bool(transparent)
         if key == "cycles":
@@ -433,7 +447,7 @@ class CinemaMutator:
         finally:
             cls._render_restore(scn, saved)
         return {"path": str(path), "filename": path.name, "width": w, "height": h, "frame": used_frame,
-                "bytes": path.stat().st_size, "format": "PNG", "engine": RENDER_ENGINES[str(engine or "eevee").strip().lower()],
+                "bytes": path.stat().st_size, "format": "PNG", "engine": _resolve_render_engine(str(engine or "eevee").strip().lower()),
                 "transparent": bool(transparent)}
 
     @classmethod

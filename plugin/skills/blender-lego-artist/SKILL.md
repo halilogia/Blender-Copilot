@@ -147,3 +147,18 @@ bpy.ops.import_scene.importldraw(
 2. **Never Float Bricks:** Every secondary brick must either rest on a stud connection or lock into a Technic pin/axle.
 3. **Plates for Finer Steps:** Use 3 stacked plates (`8 LDU` each) when vertical transitions require finer height increments than a full brick (`24 LDU`).
 4. **Finish with Tiles:** Exterior vehicle hoods, table tops, and building roofs should be covered with smooth tiles (`3069b`, `3068b`) to hide raw studs where intentional.
+
+---
+
+## 7. `ldraw-nova` Local Generator & Validator
+
+For complex or multi-part LEGO builds, use the integrated **`ldraw-nova`** toolkit at `tools/ldraw-nova/` to plan, build, and geometry-check `.mpd` models before importing into Blender:
+
+```sh
+cd tools/ldraw-nova
+./ldraw-agent build examples/bridge.plan.json
+./ldraw-agent review output/bridge.mpd
+```
+
+- **Parts & Reference Library:** `tools/ldraw-nova/ldraw/` and `tools/ldraw-nova/examples/`
+- **Workflow:** Write a JSON plan (or Python generator) -> validate geometry & BOM with `ldraw-agent` -> import the resulting `.mpd` into Blender via Section 5 (`bpy.ops.import_scene.importldraw`).

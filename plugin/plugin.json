@@ -1,0 +1,15 @@
+{
+  "name": "blender-copilot",
+  "displayName": "Blender Copilot",
+  "version": "1.18.1",
+  "description": "Model, light, animate, and export 3D assets in Blender through safe, undoable Blender Copilot MCP tools (no arbitrary Python).",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Inspect the current Blender scene and check file health and missing assets",
+    "Model a low-poly wooden crate, verify it with check_model and viewport captures, and export it as .glb",
+    "Set up a three-point studio lighting rig and render a verified preview image"
+  ],
+  "author": {
+    "name": "Halil Emre"
+  }
+}

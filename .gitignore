@@ -78,6 +78,7 @@ target/
 .nuxt/
 .cache/
 .godot/
+tools/ldraw-nova/
 Library/
 Temp/
 Obj/

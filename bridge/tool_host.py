@@ -5,11 +5,17 @@ handed to ``executor.submit`` so it runs on Blender's main thread.
 """
 
 import base64
+import itertools
 from typing import Any, Callable, Dict, List, Optional
+
+from core.logging_utils import get_logger
+
+_logger = get_logger("bridge")
 
 from agent.models import ToolCall
 from agent.policy import ApprovalDecision, ApprovalPolicy
 from bridge.exposure_policy import ExposurePolicy
+from bridge.main_thread import StillRunningError
 from core.types import RiskLevel, ToolResult
 from tools.registry import ToolRegistry
 
@@ -43,8 +49,9 @@ def _risk_of(tool: Any, arguments: Dict[str, Any]) -> RiskLevel:
     if hasattr(tool, "get_risk_level"):
         try:
             risk = tool.get_risk_level(arguments or {})
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("get_risk_level failed for %s (%s); defaulting to HIGH", getattr(tool, "name", "?"), exc)
+            risk = RiskLevel.HIGH
     if isinstance(risk, str):
         try:
             risk = RiskLevel(risk)
@@ -76,7 +83,7 @@ class RegistryToolHost:
         self.exclude = set(exclude or ())
         self.policy = policy or ApprovalPolicy()
         self.call_timeout = call_timeout
-        self._counter = 0
+        self._counter = itertools.count(1)
 
     def has_tool(self, name: str) -> bool:
         return name not in self.exclude and self.exposure.is_exposed(name) and self.registry.exists(name)
@@ -117,14 +124,18 @@ class RegistryToolHost:
                          "Ask the user, or have them enable 'Allow gated tools' in the add-on preferences."),
                 details={"risk_level": risk.value},
             ).to_dict()
-        self._counter += 1
-        call = ToolCall(call_id=f"mcp_{self._counter}", tool_name=name, arguments=dict(arguments))
+        call = ToolCall(call_id=f"mcp_{next(self._counter)}", tool_name=name, arguments=dict(arguments))
+        wait = max(self.call_timeout, 600.0) if name.startswith("render_") else self.call_timeout
         try:
             # renders keep Blender's main thread busy for a while: give them a longer window
-            wait = max(self.call_timeout, 600.0) if name.startswith("render_") else self.call_timeout
             result = self.submit(lambda: self._dispatch(call), timeout=wait)
+        except StillRunningError:
+            return ToolResult.fail(
+                name, "STILL_RUNNING",
+                f"Blender started '{name}' but it is still running after {wait:.0f} s; do not retry, check with task_report before repeating.",
+            ).to_dict()
         except TimeoutError:
-            return ToolResult.fail(name, "TIMEOUT", f"Blender did not run '{name}' within {self.call_timeout:.0f} s "
+            return ToolResult.fail(name, "TIMEOUT", f"Blender did not run '{name}' within {wait:.0f} s "
                                    "(is the main thread busy or the add-on's timer stopped?)").to_dict()
         except Exception as exc:  # noqa: BLE001 - reported to the client, never raised into the HTTP thread
             return ToolResult.fail(name, "BRIDGE_ERROR", f"{type(exc).__name__}: {exc}").to_dict()

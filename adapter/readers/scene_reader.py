@@ -1,14 +1,22 @@
 """Scene reader for extracting compact scene overview."""
 
-from typing import Any, Dict, List
+import os
+from typing import Any, Dict, List, Optional
 import bpy
+
+from core.scene_query import filter_scene_objects, summarize_blend_file
 
 
 class SceneReader:
     """Extracts a deterministic, token-efficient summary of the active Blender scene."""
 
     @staticmethod
-    def read() -> Dict[str, Any]:
+    def read(
+        query: Optional[str] = None,
+        object_type: Optional[str] = None,
+        limit: Optional[int] = None,
+        include_file_info: bool = False,
+    ) -> Dict[str, Any]:
         """Read and serialize the active scene summary.
 
         Returns:
@@ -62,7 +70,15 @@ class SceneReader:
         counts["total"] = len(scene.objects)
         sorted_counts = dict(sorted(counts.items()))
 
-        return {
+        filtered_active = query is not None or object_type is not None or limit is not None
+        matched_count = len(objects_summary)
+        truncated = False
+        if filtered_active:
+            objects_summary, matched_count, truncated = filter_scene_objects(
+                objects_summary, query=query, object_type=object_type, limit=limit
+            )
+
+        out: Dict[str, Any] = {
             "active_camera": active_camera_name,
             "active_collection": active_collection_name,
             "active_object": active_obj_name,
@@ -73,3 +89,61 @@ class SceneReader:
             "selected_objects": selected_obj_names,
             "unit_system": unit_system,
         }
+        if filtered_active:
+            out["matched_count"] = matched_count
+            out["truncated"] = truncated
+        if include_file_info:
+            datablock_names = (
+                "meshes",
+                "materials",
+                "images",
+                "lights",
+                "cameras",
+                "armatures",
+                "actions",
+                "node_groups",
+                "collections",
+                "objects",
+                "libraries",
+            )
+            datablock_counts = {
+                name: len(getattr(bpy.data, name, ()))
+                for name in datablock_names
+            }
+            libraries = list(getattr(bpy.data, "libraries", ()))
+            linked_libraries = [
+                {
+                    "name": getattr(lib, "name", ""),
+                    "filepath": getattr(lib, "filepath", ""),
+                }
+                for lib in libraries
+            ]
+            missing_files: List[str] = []
+            for img in getattr(bpy.data, "images", ()):
+                if getattr(img, "packed_file", None) is not None:
+                    continue
+                if getattr(img, "source", "") != "FILE":
+                    continue
+                raw_path = getattr(img, "filepath", "") or ""
+                if not raw_path:
+                    continue
+                resolved = bpy.path.abspath(raw_path)
+                if resolved and not os.path.exists(resolved):
+                    missing_files.append(resolved)
+            for lib in libraries:
+                raw_path = getattr(lib, "filepath", "") or ""
+                if not raw_path:
+                    continue
+                resolved = bpy.path.abspath(raw_path)
+                if resolved and not os.path.exists(resolved):
+                    missing_files.append(resolved)
+            out["blend_file"] = summarize_blend_file(
+                filepath=getattr(bpy.data, "filepath", ""),
+                is_dirty=getattr(bpy.data, "is_dirty", False),
+                blender_version=getattr(bpy.app, "version", ()),
+                render_engine=getattr(getattr(scene, "render", None), "engine", ""),
+                datablock_counts=datablock_counts,
+                linked_libraries=linked_libraries,
+                missing_files=missing_files,
+            )
+        return out

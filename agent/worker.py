@@ -118,6 +118,7 @@ class AgentWorker:
                 if hasattr(self.provider, "stream_chat") and task.context is not None:
                     streamed_text = ""
                     cancelled = False
+                    completed = False
 
                     for stream_ev in self.provider.stream_chat(
                         context=task.context,
@@ -181,10 +182,20 @@ class AgentWorker:
                                     turn_id=task.turn_id,
                                 )
                             )
+                            completed = True
                             break
 
                     if cancelled:
                         continue
+
+                    if not completed:
+                        self.event_queue.put(
+                            AgentErrorEvent(
+                                error_type="PROVIDER_INVALID_RESPONSE",
+                                message="Provider stream ended unexpectedly without completion.",
+                                turn_id=task.turn_id,
+                            )
+                        )
 
                 else:
                     # Fallback to synchronous generate() for MockProvider / M1

@@ -300,8 +300,9 @@ def register(provider: Optional[BaseProvider] = None):
     register_session_handlers()
     try:
         load_session_memory_from_scene(runtime=_runtime)
-    except Exception:
-        pass
+    except Exception as exc:
+        from .core.logging_utils import get_logger
+        get_logger("init").debug("Session memory not loaded on register: %s", exc)
 
 
 def unregister():

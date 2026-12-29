@@ -86,6 +86,18 @@ class ModelQaTests(unittest.TestCase):
         self.assertTrue(v["ok"])
         self.assertFalse(v["clean"])
 
+    def test_unbaked_procedural_material_suggests_unwrap_and_bake(self):
+        no_uv = object_issues(clean(uses_procedural_material=True, uses_image_texture=False, uv_layers=0))
+        self.assertIn("UNBAKED_PROCEDURAL_MATERIAL", codes(no_uv))
+        self.assertIn("unwrap_uv then bake_material", no_uv[0]["fix"])
+
+        with_uv = object_issues(clean(uses_procedural_material=True, uses_image_texture=False, uv_layers=1))
+        self.assertIn("UNBAKED_PROCEDURAL_MATERIAL", codes(with_uv))
+        self.assertTrue(with_uv[0]["fix"].startswith("bake_material"))
+
+        baked = object_issues(clean(uses_procedural_material=True, uses_image_texture=True, uv_layers=1))
+        self.assertNotIn("UNBAKED_PROCEDURAL_MATERIAL", codes(baked))
+
 
 if __name__ == "__main__":
     unittest.main()

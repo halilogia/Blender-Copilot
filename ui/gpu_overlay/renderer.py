@@ -1,7 +1,9 @@
 """High-performance 2D GPU drawing functions for Blender AI Viewport Overlay."""
 
 import bpy
+import gpu
 
+from core.logging_utils import get_logger
 from .panels import draw_history_panel, draw_menu_panel, draw_settings_panel
 from .primitives import (
     build_rounded_rect_tris,
@@ -21,6 +23,8 @@ from .theme import (
     OK_FILL, SURFACE, SURFACE_2, TEXT, TEXT_DIM, TEXT_FAINT, WARN,
 )
 from ..text_formatting import format_tool_status_icon
+
+_logger = get_logger("gpu_overlay")
 
 __all__ = [
     "build_rounded_rect_tris",
@@ -70,6 +74,16 @@ def draw_overlay_hud(context) -> None:
 
     # Enable alpha blending
     gpu.state.blend_set("ALPHA")
+    try:
+        _draw_overlay_hud_body(context, reg_w, reg_h)
+    except Exception:
+        _logger.exception("HUD draw failed")
+    finally:
+        # Restore default blend state
+        gpu.state.blend_set("NONE")
+
+
+def _draw_overlay_hud_body(context, reg_w: float, reg_h: float) -> None:
 
     # 1. Outer Drop Shadow
     draw_rounded_shadow(bar_x, bar_y, bar_w, bar_h, corner_r, shadow_size=16.0)
@@ -103,8 +117,7 @@ def draw_overlay_hud(context) -> None:
         prefix_lines = wrap_text(prompt[:overlay_state.cursor_pos], input_w - 4.0, 14)
         cursor_line = prefix_lines[-1] if prefix_lines else ""
         cursor_line_index = max(0, len(prefix_lines) - 1)
-        blf.size(0, 14)
-        cur_offset = blf.dimensions(0, cursor_line)[0]
+        cur_offset = text_width(cursor_line, 14)
         if overlay_state.cursor_visible:
             cur_x = input_x + cur_offset + 1.0
             cur_y = input_y - cursor_line_index * 16.0 - 2.0
@@ -431,6 +444,3 @@ def draw_overlay_hud(context) -> None:
                 for line in body_lines[first:first + max_lines]:
                     draw_text(line, drawer_x + 16.0, body_y, size=12, color=TEXT)
                     body_y -= 18.0
-
-    # Restore default blend state
-    gpu.state.blend_set("NONE")

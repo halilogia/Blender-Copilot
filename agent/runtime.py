@@ -431,8 +431,8 @@ class AgentRuntime:
                     f"{i+1}. {s.tool_name} [{s.risk_level.value}] - {s.description}"
                     for i, s in enumerate(review.steps)),
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Failed to record plan review in history: %s", exc)
 
         if auto_approve:
             self.approve_plan(review.approval_id)

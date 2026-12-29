@@ -19,11 +19,18 @@ class CharacterLibraryTool(BaseTool):
             "name": {"type": "string", "description": "Library name for save and load, such as Soldier (letters, digits, _ -)."},
             "rig": {"type": "string", "description": "save: the rig to store, such as Soldier_Rig."},
             "location": {"type": "array", "items": {"type": "number"}, "description": "load: where to place it, [x, y, z] (default the origin)."},
+            "overwrite": {"type": "boolean",
+                          "description": "save: replace an existing saved character with the same name (default false; the call is refused instead)."},
         },
         "required": [],
         "additionalProperties": False,
     }
     risk_level = RiskLevel.LOW
+
+    def get_risk_level(self, arguments: Any) -> RiskLevel:
+        if (arguments or {}).get("overwrite"):
+            return RiskLevel.MEDIUM
+        return self.risk_level
 
     def execute(self, adapter: Any, **kwargs) -> ToolResult:
         return adapter.character_library(**kwargs)

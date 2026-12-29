@@ -4,7 +4,7 @@ Live task ledger for **Blender - Copilot**. Completed history stays in
 [CHANGELOG.md](CHANGELOG.md); remaining direction and its rationale live in
 [ROADMAP.md](ROADMAP.md). Update this file when a checkbox actually changes state.
 
-Current release: **v1.18.1** (Blender 5.2.2 LTS, 950 unit tests, 38/38 headless suites).
+Current release: **v1.18.1** (Blender 5.2.2 LTS, 995 unit tests, 38/38 headless suites).
 Acceptance gate: unit green + headless green + hardening green + live GUI round (user-owned).
 
 ---
@@ -82,8 +82,9 @@ Acceptance gate: unit green + headless green + hardening green + live GUI round 
 
 ## 6. Release checklist (repeat per version)
 
-- [ ] Bump `blender_manifest.toml` version and keep `bl_info` in sync.
+- [ ] Bump `blender_manifest.toml` version and keep `bl_info` in sync (the release workflow fails if the `v*` tag does not match both).
 - [ ] Update `CHANGELOG.md` (Keep a Changelog, SemVer) and README test badges.
+- [ ] Dry-run the release workflow with `workflow_dispatch`; a tag push runs unit tests, version check, `blender --command extension validate`, and requires exactly one zip in `dist/`.
 - [ ] `python tests/run_unit_tests.py` → all green.
 - [ ] `python tests/run_all_blender_tests.py` → 38/38 suites pass in Blender 5.2 LTS.
 - [ ] Hardening suite green (`tests/unit/test_hardening.py`).
