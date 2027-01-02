@@ -727,7 +727,7 @@ class TestOpenAICompatibleProviderWithMockServer(unittest.TestCase):
         # Pre-flight check in stream_chat must allow the remote endpoint; mock the
         # transport so the test stays offline and fails at the connection stage.
         with patch(
-            "agent.http_client.urllib.request.urlopen",
+            "agent.http_client._OPENER.open",
             side_effect=urllib.error.URLError("offline"),
         ):
             events = list(provider.stream_chat(ContextBuilder.build()))

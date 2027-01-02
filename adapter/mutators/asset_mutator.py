@@ -79,8 +79,8 @@ def import_asset(
             for _cand in _candidates:
                 try:
                     _bpy.ops.wm.append(
-                        filepath=Path(abs_p).name,
-                        directory=str(abs_p) + "\\Object\\",
+                        filepath=os.path.join(abs_p, "Object", _cand),
+                        directory=os.path.join(abs_p, "Object") + os.sep,
                         filename=_cand,
                     )
                 except Exception as exc:

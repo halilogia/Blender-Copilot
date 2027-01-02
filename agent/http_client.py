@@ -11,10 +11,10 @@ import http.client
 import logging
 import os
 import socket
-import ssl
 import threading
 from typing import Dict, Iterator, Mapping, Optional
 import urllib.error
+import urllib.parse
 import urllib.request
 
 logger = logging.getLogger(__name__)
@@ -22,6 +22,53 @@ logger = logging.getLogger(__name__)
 DEFAULT_CHUNK_SIZE: int = 8192
 DEFAULT_TIMEOUT_SECONDS: float = 30.0
 MAX_ERROR_SNIPPET_LENGTH: int = 500
+_AUTH_HEADER_NAMES = frozenset(("authorization", "x-api-key"))
+
+
+def _redirect_origin(url: str) -> tuple[str, str, Optional[int]]:
+    """Return (scheme, host, port) for comparing redirect origins."""
+    parsed = urllib.parse.urlsplit(url)
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower()
+    port = parsed.port
+    if port is None:
+        if scheme == "https":
+            port = 443
+        elif scheme == "http":
+            port = 80
+    return scheme, host, port
+
+
+def _strip_auth_headers(request: urllib.request.Request) -> None:
+    """Remove API credentials from a redirected request in place."""
+    for header_store in (request.headers, request.unredirected_hdrs):
+        for key in list(header_store):
+            if key.lower() in _AUTH_HEADER_NAMES:
+                del header_store[key]
+
+
+class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Follow only same-origin GET redirects; never downgrade or replay POST."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if req.get_method() != "GET":
+            return None
+        try:
+            old_origin = _redirect_origin(req.full_url)
+            new_origin = _redirect_origin(newurl)
+        except ValueError:
+            return None
+        if new_origin[0] not in ("http", "https"):
+            return None
+        if old_origin[0] == "https" and new_origin[0] == "http":
+            return None
+        new_request = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_request is not None and old_origin != new_origin:
+            _strip_auth_headers(new_request)
+        return new_request
+
+
+_OPENER = urllib.request.build_opener(SafeRedirectHandler())
 
 
 class NetworkError(Exception):
@@ -227,17 +274,11 @@ class HttpClient:
 
         effective_timeout = timeout if timeout is not None else self.timeout
 
-        # 4. Configure TLS context for HTTPS
-        ssl_context: Optional[ssl.SSLContext] = None
-        if full_url.startswith("https://"):
-            ssl_context = ssl.create_default_context()
-
-        # 5. Execute request
+        # 4. Execute request through the redirect-safe opener
         try:
-            raw_response = urllib.request.urlopen(
+            raw_response = _OPENER.open(
                 req,
                 timeout=effective_timeout,
-                context=ssl_context,
             )
         except urllib.error.HTTPError as err:
             # Read snippet of error response safely without leaking secrets
@@ -293,7 +334,7 @@ class HttpClient:
                     details=err_str,
                 ) from err
 
-        # 6. Extract response metadata
+        # 5. Extract response metadata
         status_code = getattr(raw_response, "status", 200)
         resp_headers = dict(raw_response.headers) if raw_response.headers else {}
 
@@ -323,11 +364,8 @@ class HttpClient:
             req_headers.update(dict(headers))
         req = urllib.request.Request(url=full_url, headers=req_headers, method="GET")
         effective_timeout = timeout if timeout is not None else self.timeout
-        ssl_context: Optional[ssl.SSLContext] = None
-        if full_url.startswith("https://"):
-            ssl_context = ssl.create_default_context()
         try:
-            raw_response = urllib.request.urlopen(req, timeout=effective_timeout, context=ssl_context)
+            raw_response = _OPENER.open(req, timeout=effective_timeout)
         except urllib.error.HTTPError as err:
             snippet = ""
             try:

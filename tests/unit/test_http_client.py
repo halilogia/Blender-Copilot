@@ -19,6 +19,7 @@ import threading
 import time
 import unittest
 import urllib.parse
+import urllib.request
 from typing import List, Optional
 
 from agent.http_client import (
@@ -28,6 +29,7 @@ from agent.http_client import (
     NetworkError,
     HttpTimeoutError,
     HttpConnectionError,
+    SafeRedirectHandler,
     DEFAULT_CHUNK_SIZE,
 )
 from agent.sse_parser import SSEParser
@@ -487,6 +489,161 @@ class TestHttpClientWithMockServer(unittest.TestCase):
         self.assertIn('{"id": "chat-1", "content": "Hello"}', events[0])
         self.assertIn('{"id": "chat-1", "content": " world!"}', events[1])
         self.assertEqual(events[2], "[DONE]")
+
+
+class RedirectEchoHandler(http.server.BaseHTTPRequestHandler):
+    """Records requests and serves configurable redirects for redirect tests."""
+
+    def log_message(self, format, *args):
+        pass
+
+    def _record(self):
+        self.server.recorded.append({
+            "method": self.command,
+            "path": self.path,
+            "headers": {k.lower(): v for k, v in self.headers.items()},
+        })
+
+    def _send_redirect(self, location):
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_GET(self):
+        self._record()
+        if self.path == "/redirect":
+            self._send_redirect(self.server.redirect_target)
+            return
+        if self.path == "/same-origin":
+            self._send_redirect("/landing")
+            return
+        if self.path == "/landing":
+            body = b"landed"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self.send_response(404)
+        self.end_headers()
+
+    def do_POST(self):
+        content_length = int(self.headers.get("Content-Length", 0))
+        if content_length > 0:
+            self.rfile.read(content_length)
+        self._record()
+        if self.path == "/redirect":
+            self._send_redirect(self.server.redirect_target)
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+
+class TestHttpClientRedirects(unittest.TestCase):
+    """Redirect policy: no POST replay, no downgrade, strip auth cross-origin."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.redirect_server = http.server.HTTPServer(("127.0.0.1", 0), RedirectEchoHandler)
+        cls.target_server = http.server.HTTPServer(("127.0.0.1", 0), RedirectEchoHandler)
+        cls.redirect_server.recorded = []
+        cls.target_server.recorded = []
+        cls.redirect_thread = threading.Thread(target=cls.redirect_server.serve_forever, daemon=True)
+        cls.target_thread = threading.Thread(target=cls.target_server.serve_forever, daemon=True)
+        cls.redirect_thread.start()
+        cls.target_thread.start()
+        cls.redirect_base = f"http://127.0.0.1:{cls.redirect_server.server_port}"
+        cls.target_base = f"http://127.0.0.1:{cls.target_server.server_port}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.redirect_server.shutdown()
+        cls.target_server.shutdown()
+        cls.redirect_server.server_close()
+        cls.target_server.server_close()
+        cls.redirect_thread.join(timeout=2.0)
+        cls.target_thread.join(timeout=2.0)
+
+    def setUp(self):
+        self.redirect_server.recorded = []
+        self.target_server.recorded = []
+        self.redirect_server.redirect_target = f"{self.target_base}/landing"
+        self.client = HttpClient(base_url=self.redirect_base, timeout=5.0)
+
+    def test_post_redirect_is_not_followed(self):
+        with self.assertRaises(HttpError) as ctx:
+            self.client.post(
+                "/redirect",
+                payload=b"{}",
+                headers={"Authorization": "Bearer secret-token", "x-api-key": "secret-key"},
+            )
+        self.assertEqual(ctx.exception.status_code, 302)
+        self.assertEqual(self.target_server.recorded, [])
+
+    def test_get_cross_host_redirect_strips_auth_headers(self):
+        self.redirect_server.redirect_target = f"http://localhost:{self.target_server.server_port}/landing"
+        resp = self.client.get(
+            "/redirect",
+            headers={"Authorization": "Bearer secret-token", "x-api-key": "secret-key"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(b"".join(resp), b"landed")
+        self.assertEqual(len(self.target_server.recorded), 1)
+        landed_headers = self.target_server.recorded[0]["headers"]
+        self.assertNotIn("authorization", landed_headers)
+        self.assertNotIn("x-api-key", landed_headers)
+
+    def test_get_cross_port_redirect_strips_auth_headers(self):
+        resp = self.client.get(
+            "/redirect",
+            headers={"Authorization": "Bearer secret-token", "x-api-key": "secret-key"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(b"".join(resp), b"landed")
+        landed_headers = self.target_server.recorded[0]["headers"]
+        self.assertNotIn("authorization", landed_headers)
+        self.assertNotIn("x-api-key", landed_headers)
+
+    def test_get_same_origin_redirect_keeps_auth_headers(self):
+        resp = self.client.get(
+            "/same-origin",
+            headers={"Authorization": "Bearer secret-token", "x-api-key": "secret-key"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(b"".join(resp), b"landed")
+        landing = [entry for entry in self.redirect_server.recorded if entry["path"] == "/landing"]
+        self.assertEqual(len(landing), 1)
+        self.assertEqual(landing[0]["headers"].get("authorization"), "Bearer secret-token")
+        self.assertEqual(landing[0]["headers"].get("x-api-key"), "secret-key")
+
+    def test_get_downgrade_from_https_to_http_is_rejected(self):
+        handler = SafeRedirectHandler()
+        req = urllib.request.Request(
+            "https://api.example.test/start",
+            headers={"Authorization": "Bearer secret-token", "x-api-key": "secret-key"},
+            method="GET",
+        )
+        downgraded = handler.redirect_request(
+            req, None, 302, "Found", {}, "http://api.example.test/landing"
+        )
+        self.assertIsNone(downgraded)
+
+    def test_cross_host_handler_strips_auth_on_get(self):
+        handler = SafeRedirectHandler()
+        req = urllib.request.Request(
+            "https://api.example.test/start",
+            headers={"Authorization": "Bearer secret-token", "x-api-key": "secret-key"},
+            method="GET",
+        )
+        redirected = handler.redirect_request(
+            req, None, 302, "Found", {}, "https://evil.example.test/landing"
+        )
+        self.assertIsNotNone(redirected)
+        self.assertIsNone(redirected.get_header("Authorization"))
+        self.assertIsNone(redirected.get_header("X-api-key"))
 
 
 if __name__ == "__main__":
